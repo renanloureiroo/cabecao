@@ -33,6 +33,7 @@ O `init` não pergunta nada: cria o cérebro num repositório vazio, só baixa u
 | `cabecao schedule on\|off\|status` | Sync periódico pelo agendador do sistema |
 | `cabecao search "<pergunta>"` | Busca no cérebro, com `--as-of` para o passado |
 | `cabecao recall "<tarefa>"` | O briefing que o agente recebe no início de uma tarefa |
+| `cabecao hook <evento>` | Os hooks de cobrança do plugin do Claude Code: busca no pedido, ponto de controle antes de parar, compactação e subagente |
 | `cabecao read <nota>` | Lê uma nota, com a proveniência |
 | `cabecao remember` | Grava uma memória (a tool `remember`) |
 | `cabecao write <caminho>` | Cria, sobrescreve ou acrescenta a uma nota |

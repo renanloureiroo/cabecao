@@ -33,6 +33,10 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     'cabecao search pnpm --type preference',
   ],
   recall: ['cabecao recall "migrar os consumidores do atlas" --scope project:atlas'],
+  hook: [
+    'echo \'{"session_id":"s1","hook_event_name":"Stop"}\' | cabecao hook stop',
+    'cabecao hook prompt --client claude-code < entrada.json',
+  ],
   graph: ['cabecao graph "Projeto Atlas"', 'cabecao graph "Projeto Atlas" --depth 2 --type uses'],
   facts: ['cabecao facts --subject "Projeto Atlas"', 'cabecao facts --predicate led_by --as-of 2026-01-15'],
   read: [
@@ -118,6 +122,6 @@ export const GROUPS: readonly { readonly title: string; readonly commands: reado
   },
   {
     title: 'Manutenção',
-    commands: ['lint', 'consolidate', 'forget', 'reindex', 'compact', 'eval', 'mcp'],
+    commands: ['lint', 'consolidate', 'forget', 'reindex', 'compact', 'eval', 'mcp', 'hook'],
   },
 ];

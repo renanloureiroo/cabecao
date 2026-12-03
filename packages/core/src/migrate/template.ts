@@ -31,10 +31,13 @@ export const TEMPLATE_SIDE_DIR = '.cabecao/template';
 
 /**
  * Hashes (texto com LF) dos modelos que versões publicadas anteriores gravaram. `AGENTS.md`: o das betas
- * 0.1.0-beta.0 e 0.1.0-beta.1 (iguais).
+ * 0.1.0-beta.0 e 0.1.0-beta.1 (iguais) e o das versões 1.0.0 e 1.1.0 (iguais, antes da área de trabalho).
  */
 export const PREVIOUS_TEMPLATE_HASHES: Readonly<Record<string, readonly string[]>> = {
-  [AGENTS_MD]: ['b4b7f99a761112c55e79247ef76fa6e55639346e41250ed45c90dbdf26733e27'],
+  [AGENTS_MD]: [
+    'b4b7f99a761112c55e79247ef76fa6e55639346e41250ed45c90dbdf26733e27',
+    '70edf97cf3d752db84a22a150bc589499f0f263d58a682868e5f565bef8c8239',
+  ],
   [CLAUDE_MD]: [],
 };
 

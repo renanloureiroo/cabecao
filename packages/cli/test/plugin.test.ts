@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { COMMANDS } from '../src/commands.ts';
 import { HOOK_USAGE_RULES } from '../src/hook/rules.ts';
 import { brainRepo, disposeSandbox, freshDir, TEST_TIMEOUT_MS } from './helpers.ts';
 
@@ -42,6 +43,9 @@ const TOOLS = [
   'lint',
   'forget',
   'consolidate',
+  'work_start',
+  'work_save',
+  'work_close',
 ];
 /** Nomes que não são tools (as mesmas da lista de `packages/core/test/messages.test.ts`). */
 const MISSING = /\b(?:listOperations|purge|forget_all|handoff_load)\b/;
@@ -51,12 +55,21 @@ interface HookCommand {
   command: string;
   args?: string[];
   timeout?: number;
+  async?: boolean;
 }
 
 function hooksOf(event: string): HookCommand[] {
   const hooks = readJson(join(PLUGIN, 'hooks', 'hooks.json')).hooks[event] as Array<{ hooks: HookCommand[] }>;
   return hooks.flatMap((entry) => entry.hooks);
 }
+
+/** O bundle commitado já tem o comando `hook` (só a partir do passo de versão que o regenera). */
+const BUNDLE_HAS_HOOK =
+  spawnSync(process.execPath, [join(SERVER, 'cabecao.mjs'), 'hook', '--help'], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+  }).status === 0;
 
 afterAll(() => {
   disposeSandbox();
@@ -90,28 +103,56 @@ describe('manifestos do plugin e do marketplace', () => {
     });
   });
 
-  it('hooks: recall --hook no início, sync --hook no fim, só o bundle embutido e nada de captura da conversa', () => {
-    expect(Object.keys(readJson(join(PLUGIN, 'hooks', 'hooks.json')).hooks).sort()).toEqual([
+  it('hooks: briefing no início, cobrança no meio, sync no fim, só o bundle embutido e nada de captura da conversa', () => {
+    const manifest = readJson(join(PLUGIN, 'hooks', 'hooks.json'));
+    expect(Object.keys(manifest.hooks).sort()).toEqual([
+      'PostToolUse',
+      'PreCompact',
       'SessionEnd',
       'SessionStart',
+      'Stop',
+      'SubagentStart',
+      'UserPromptSubmit',
     ]);
-    const [start] = hooksOf('SessionStart');
-    const [end] = hooksOf('SessionEnd');
-    expect(start).toMatchObject({
-      type: 'command',
-      command: 'node',
-      args: [`${ROOT_VAR}/server/cabecao.mjs`, 'recall', '--hook'],
-    });
-    expect(end).toMatchObject({
-      type: 'command',
-      command: 'node',
-      args: [`${ROOT_VAR}/server/cabecao.mjs`, 'sync', '--hook'],
-    });
+    const bin = `${ROOT_VAR}/server/cabecao.mjs`;
+    const expected: Record<string, string[]> = {
+      SessionStart: ['recall', '--hook'],
+      UserPromptSubmit: ['hook', 'prompt'],
+      PostToolUse: ['hook', 'tool'],
+      Stop: ['hook', 'stop'],
+      PreCompact: ['hook', 'compact'],
+      SubagentStart: ['hook', 'subagent'],
+      SessionEnd: ['sync', '--hook'],
+    };
+    for (const [event, args] of Object.entries(expected)) {
+      const entries = manifest.hooks[event] as Array<{ matcher?: string; hooks: HookCommand[] }>;
+      expect(entries, event).toHaveLength(1);
+      // sem matcher: vale para todas as ferramentas (PostToolUse) e todas as fontes
+      expect(entries[0]?.matcher, event).toBeUndefined();
+      const [hook] = hooksOf(event);
+      expect(hooksOf(event), event).toHaveLength(1);
+      expect(hook, event).toMatchObject({ type: 'command', command: 'node', args: [bin, ...args] });
+      // prazo em segundos, justo: o do próprio comando é menor
+      expect(hook?.timeout, event).toBeGreaterThanOrEqual(5);
+      expect(hook?.timeout, event).toBeLessThanOrEqual(15);
+      // só o hook de ação roda em segundo plano (os outros precisam da resposta)
+      expect(hook?.async === true, event).toBe(event === 'PostToolUse');
+    }
+    // a frase sobre o que os hooks leem é exata
+    expect(manifest.description).toContain(
+      'O hook de pedido usa o texto do pedido só para buscar no cérebro e não o grava; nenhum hook lê a transcrição da conversa nem as entradas e saídas das ferramentas.',
+    );
+    expect(manifest.description).not.toMatch(/Nenhum hook lê ou grava a conversa/);
+    // todo comando citado existe no registro da CLI
+    for (const args of Object.values(expected)) {
+      expect(COMMANDS.map((command) => command.name)).toContain(args[0]);
+    }
     for (const file of [
       readFileSync(join(PLUGIN, 'hooks', 'hooks.json'), 'utf8'),
       readFileSync(join(PLUGIN, '.mcp.json'), 'utf8'),
     ]) {
       expect(file).not.toMatch(/\bnpx\b/);
+      expect(file).not.toMatch(/transcript/);
       for (const match of file.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)/g)) {
         expect(existsSync(join(PLUGIN, match[1] ?? ''))).toBe(true);
       }
@@ -138,6 +179,7 @@ describe('manifestos do plugin e do marketplace', () => {
       if (!['rule', 'as_of', 'session_handle'].includes(tool[1] ?? '')) expect(TOOLS).toContain(tool[1]);
     }
     expect(rules).toContain('`handoff_save`');
+    for (const tool of ['work_start', 'work_save', 'work_close']) expect(rules).toContain(`\`${tool}\``);
   });
 });
 
@@ -222,4 +264,50 @@ describe('bundle embutido no plugin', () => {
       /hook SessionEnd do Claude Code, motivo other[\s\S]*· sync · código 0 ---/,
     );
   });
+
+  // O bundle commitado só ganha o comando `hook` no passo de versão (`pnpm version-packages`); até lá, este teste fica
+  // de fora e o comando é testado a partir do código (`hook.test.ts`). Depois do passo de versão, ele roda sempre.
+  it.runIf(BUNDLE_HAS_HOOK)(
+    'os hooks de cobrança rodam com o bundle embutido e sempre saem com 0',
+    { timeout: TEST_TIMEOUT_MS },
+    async () => {
+      const brain = await brainRepo();
+      const home = freshDir('casa dos hooks');
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: home,
+        USERPROFILE: home,
+        CABECAO_CONFIG_DIR: join(home, 'config'),
+        CLAUDE_PLUGIN_ROOT: PLUGIN,
+        CLAUDE_PLUGIN_OPTION_BRAIN_DIR: brain,
+      };
+      delete env.CABECAO_BRAIN;
+      const bin = join(SERVER, 'cabecao.mjs');
+      const run = (args: string[], input: unknown) =>
+        spawnSync(process.execPath, [bin, ...args], {
+          env,
+          input: JSON.stringify(input),
+          encoding: 'utf8',
+          timeout: 60_000,
+          windowsHide: true,
+        });
+      const cwd = freshDir('projeto do bundle');
+      expect(run(['recall', '--hook'], { session_id: 'b1', cwd, source: 'startup' }).status).toBe(0);
+      const prompt = run(['hook', 'prompt'], { session_id: 'b1', cwd, prompt: 'como o atlas lê as filas do sqs?' });
+      expect(prompt.status).toBe(0);
+      expect(() => JSON.parse(prompt.stdout)).not.toThrow();
+      for (const [event, input] of [
+        ['tool', { session_id: 'b1', tool_name: 'Bash' }],
+        ['stop', { session_id: 'b1', stop_hook_active: false }],
+        ['subagent', { session_id: 'b1', agent_id: 'a', agent_type: 'Explore' }],
+      ] as const) {
+        const result = run(['hook', event], input);
+        expect(result.status, event).toBe(0);
+        expect(() => JSON.parse(result.stdout), event).not.toThrow();
+      }
+      const compact = run(['hook', 'compact'], { session_id: 'b1', trigger: 'auto' });
+      expect(compact.status).toBe(0);
+      expect(compact.stdout).toContain('session_handle');
+    },
+  );
 });

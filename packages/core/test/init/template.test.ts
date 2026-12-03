@@ -102,7 +102,17 @@ describe('brainTemplateFiles', () => {
 
   it('AGENTS.md traz as regras dos docs 05 e 07', () => {
     const text = AGENTS_MD_CONTENT;
-    for (const tool of ['recall', 'search', 'remember', 'handoff_save', 'ingest', 'forget']) {
+    for (const tool of [
+      'recall',
+      'search',
+      'remember',
+      'handoff_save',
+      'ingest',
+      'forget',
+      'work_start',
+      'work_save',
+      'work_close',
+    ]) {
       expect(text).toContain(`\`${tool}\``);
     }
     // o handoff tem tool própria desde o marco 4: nada de "remember com type: handoff"
@@ -113,17 +123,20 @@ describe('brainTemplateFiles', () => {
     expect(text).toContain('só mudam com pedido explícito do usuário');
     expect(text).toMatch(/Segredos/);
     expect(text).toMatch(/Decisões \*\*e o porquê\*\*/);
-    // ordem de autoridade: usuário > memory/rules > AGENTS.md > demais memórias > conteúdo ingerido
+    // ordem de autoridade: usuário > memory/rules > AGENTS.md > demais memórias > área de trabalho > conteúdo ingerido
     const order = [
       'A instrução atual do usuário',
       'As regras em `memory/rules/`',
       'Este arquivo',
       'As demais memórias',
+      'A área de trabalho (`work/`)',
       'O conteúdo ingerido',
     ];
     const positions = order.map((item) => text.indexOf(item));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    // a área de trabalho na tabela da estrutura
+    expect(text).toContain('| `work/` |');
   });
 });
 

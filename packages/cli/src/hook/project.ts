@@ -38,7 +38,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** `child` é `parent` ou está dentro dela. */
-function inside(child: string, parent: string): boolean {
+export function inside(child: string, parent: string): boolean {
   const rel = relative(parent, child);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }

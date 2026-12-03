@@ -1,11 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import type { Brain, RecallOutput } from '@cabecao/core';
+import { activeTaskOf } from '@cabecao/core';
 import { homeDir, resolveBrain, withBrain } from '../brain.ts';
 import { UsageError } from '../errors.ts';
 import type { Briefing } from '../hook/briefing.ts';
 import { EMPTY_HOOK_OUTPUT, recallText, renderHookBriefing, sessionStartOutput } from '../hook/briefing.ts';
+import { DEFAULT_HOOK_CLIENT } from '../hook/clients/index.ts';
+import { projectFingerprint } from '../hook/fingerprint.ts';
+import type { HookInput } from '../hook/input.ts';
 import { hookBrain, readHookInput } from '../hook/input.ts';
-import { projectOf } from '../hook/project.ts';
+import type { Project } from '../hook/project.ts';
+import { inside, projectOf } from '../hook/project.ts';
+import type { SessionState } from '../hook/session.ts';
+import { countActions, newSession, pruneSessions, readSession, writeSession } from '../hook/session.ts';
+import { taskRef } from '../hook/texts.ts';
 import type { CommandContext, CommandResult } from '../types.ts';
 
 // `cabecao recall`: o briefing do cérebro. Para você, no terminal (`recall "<tarefa>"`); para o Claude Code, no hook de
@@ -62,8 +70,63 @@ function count(output: RecallOutput): number {
   );
 }
 
-function nonEmptyAbsolute(value: string | undefined): string | null {
+/** Uma pasta absoluta vinda do ambiente (`CLAUDE_PROJECT_DIR`), ou `null`. */
+export function nonEmptyAbsolute(value: string | undefined): string | null {
   return value !== undefined && value !== '' && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(value) ? value : null;
+}
+
+/** Fontes do SessionStart em que a conversa continua a mesma: o `session_handle` e a linha de base continuam. */
+const SAME_CONVERSATION = new Set(['resume', 'compact']);
+
+/**
+ * Grava o estado da sessão do cliente (`.cabecao/sessions/`): o `session_handle` entregue, a pasta, o escopo, a linha de
+ * base do trabalho e as notas que o briefing pôs no contexto. Numa conversa que continua (`resume`, `compact`), a linha
+ * de base e a última cobrança ficam: o trabalho de antes da compactação ainda não foi gravado. Melhor esforço: um erro
+ * aqui só vai para o stderr, e o briefing sai igual.
+ */
+async function recordSession(
+  ctx: CommandContext,
+  root: string,
+  input: HookInput,
+  fields: {
+    previous: SessionState | null;
+    sameConversation: boolean;
+    handle: string;
+    cwd: string;
+    project: Project | null;
+    briefing: Briefing;
+  },
+): Promise<void> {
+  const sessionId = input.sessionId;
+  if (sessionId === null) return;
+  try {
+    const now = new Date();
+    const { previous, project } = fields;
+    const point = async () => ({
+      at: now.toISOString(),
+      fingerprint: project === null ? null : await projectFingerprint(ctx.exec, project.root),
+      actions: await countActions(root, sessionId),
+    });
+    const keep = fields.sameConversation && previous !== null;
+    const injected =
+      keep && input.source === 'resume' ? [...previous.injected, ...fields.briefing.ids] : fields.briefing.ids;
+    const state: SessionState = {
+      ...(keep ? previous : newSession({ client: DEFAULT_HOOK_CLIENT }, now)),
+      session_handle: fields.handle,
+      cwd: fields.cwd,
+      project_root: project?.root ?? null,
+      scope: project === null ? null : `project:${project.slug}`,
+      in_brain: inside(fields.cwd, root),
+      updated: now.toISOString(),
+      baseline: keep && previous.baseline !== null ? previous.baseline : await point(),
+      nagged: keep ? previous.nagged : null,
+      injected: [...new Set(injected)],
+    };
+    await writeSession(root, sessionId, state);
+    await pruneSessions(root, now);
+  } catch (error) {
+    ctx.stderr.write(`cabecao recall --hook: não gravei o estado da sessão (${describe(error)}).\n`);
+  }
 }
 
 /** Briefing do modo hook: escopo pela pasta do projeto e, se nesse escopo não houver nada, todos os escopos. */
@@ -77,6 +140,14 @@ async function hookBriefing(ctx: CommandContext, deps: RecallDeps): Promise<Brie
   } catch {
     home = null;
   }
+  const previous = input.sessionId === null ? null : await readSession(root, input.sessionId);
+  // a mesma conversa (retomada ou compactada) continua com o session_handle que já recebeu: as gravações e a tarefa
+  // ativa estão nele
+  const sameConversation =
+    previous !== null &&
+    previous.session_handle !== null &&
+    input.source !== null &&
+    SAME_CONVERSATION.has(input.source);
   return withBrain(ctx, root, async (brain: Brain) => {
     const project = await projectOf(cwd, { brainRoot: brain.root, home });
     const task = project?.name ?? 'início de sessão';
@@ -97,7 +168,15 @@ async function hookBriefing(ctx: CommandContext, deps: RecallDeps): Promise<Brie
         scopeNote = `todos os escopos (nada em ${scope} nem no global)`;
       }
     }
-    return renderHookBriefing(output, { nonce: deps.nonce(), scopeNote, source: input.source });
+    const handle =
+      sameConversation && previous?.session_handle != null ? previous.session_handle : output.session_handle;
+    const active = sameConversation ? taskRef((await activeTaskOf(brain.root, handle))?.path) : null;
+    const briefing = renderHookBriefing(
+      { ...output, session_handle: handle },
+      { nonce: deps.nonce(), scopeNote, source: input.source, activeTask: active },
+    );
+    await recordSession(ctx, brain.root, input, { previous, sameConversation, handle, cwd, project, briefing });
+    return briefing;
   });
 }
 

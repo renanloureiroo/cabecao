@@ -316,8 +316,9 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
 
 const NEXT_STEP_RECALL =
   'Siga as regras. Use search antes de afirmar algo sobre o histórico do usuário e read para ver uma nota inteira. ' +
-  'Grave com remember o que for durável e não óbvio, passando o session_handle. Antes de encerrar, grave a passagem ' +
-  'de bastão com handoff_save.';
+  'Trabalho que continua além desta resposta vai para a área de trabalho: work_start abre ou retoma a tarefa e work_save ' +
+  'grava cada avanço. Grave com remember o que for durável e não óbvio, passando o session_handle. Sem tarefa aberta, ' +
+  'antes de encerrar, grave a passagem de bastão com handoff_save.';
 
 // ---------------------------------------------------------------------------------------------------------------
 // search

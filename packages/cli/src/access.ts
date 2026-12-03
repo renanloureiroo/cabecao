@@ -24,6 +24,10 @@ export interface AccessSpec {
 export const COMMAND_ACCESS: Readonly<Record<string, AccessSpec>> = {
   // memória
   recall: { access: 'memory', why: 'lê o briefing; o --hook roda sem terminal no início de sessão' },
+  hook: {
+    access: 'memory',
+    why: 'roda sem terminal pelos hooks do cliente de IA; só lê o cérebro e grava o estado local da sessão, fora do git',
+  },
   search: { access: 'memory', why: 'só lê' },
   read: { access: 'memory', why: 'só lê (espelha a tool read)' },
   graph: { access: 'memory', why: 'só lê' },

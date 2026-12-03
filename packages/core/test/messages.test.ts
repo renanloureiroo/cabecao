@@ -27,6 +27,7 @@ const COMMANDS = [
   'forget',
   'consolidate',
   'recall',
+  'hook',
   'schedule',
   'read',
   'remember',
