@@ -35,21 +35,23 @@ cabecao/
 │   ├── episodes/
 │   ├── handoffs/
 │   └── _archive/
+├── work/                área de trabalho: o trabalho em andamento, por projeto e tarefa
 ├── dashboards/          painéis e mapas para o Obsidian
 └── .cabecao/            banco local desta máquina (fora do git)
 ```
 
 As pastas vazias ficam no git com um `.gitkeep`.
 
-## As três pastas de notas
+## As pastas de notas
 
 | Pasta | O que guarda | Quem escreve |
 | --- | --- | --- |
 | `raw/` | Fontes como chegaram: atas, artigos, PDFs, imagens. Não seguem o esquema e não mudam depois de criadas. | Você. Um agente cria arquivos novos ali; alterar os que existem, só com o seu pedido explícito. |
 | `wiki/` | O que é verdade sobre o mundo: conceitos, pessoas, projetos, decisões, resumos de fontes, sínteses. | Você e os agentes. |
 | `memory/` | O que um agente precisa para trabalhar do seu jeito: regras, preferências, armadilhas, procedimentos, fatos, episódios, handoffs. | Você e os agentes; regras, um agente só grava com o seu pedido explícito. |
+| `work/` | O trabalho em andamento: uma pasta por projeto e tarefa, com a nota da tarefa e os arquivos temporários. Veja abaixo. | Os agentes, pelas tools `work_start`, `work_save` e `work_close`. |
 
-Essas são as pastas de notas padrão (`noteDirs` no [`.cabecao.json`](../referencia/configuracao.md)). Um vault adotado pode ter outras. Fora delas, nada é indexado nem pode ser gravado por um agente.
+`raw/`, `wiki/` e `memory/` são as pastas de notas padrão (`noteDirs` no [`.cabecao.json`](../referencia/configuracao.md)). Um vault adotado pode ter outras. Fora delas, nada é indexado nem pode ser gravado por um agente. A `work/` é indexada sempre, mesmo sem estar em `noteDirs`: ela fica fora do `.cabecao.json` de propósito, para um Cabeção mais antigo, noutra máquina, continuar abrindo o cérebro.
 
 Cada tipo de nota tem a sua pasta: `decision` vai para `wiki/decisions/`, `gotcha` para `memory/gotchas/`, e assim por diante. Episódios ganham ainda o ano e o mês: `memory/episodes/2026/11/`. A lista completa está em [Tipos de nota e frontmatter](./notas.md).
 
@@ -71,9 +73,24 @@ Um diário depois de uma sessão de agente:
 - 2026-11-13 · add handoff: Revisão do PR de pagamentos
 ```
 
+## `work/`: a área de trabalho
+
+```text
+work/
+├── atlas/                              um projeto (o escopo project:atlas)
+│   └── migrar-o-rastreio-para-o-sqs/   uma tarefa
+│       ├── migrar-o-rastreio-para-o-sqs.md   a nota da tarefa (type: task)
+│       └── files/                      arquivos temporários, de qualquer tipo
+├── _global/                            tarefas do escopo global
+└── _archive/                           tarefas fechadas, com a mesma estrutura
+    └── atlas/...
+```
+
+A nota da tarefa é indexada e aparece na busca e no `recall` enquanto a tarefa está aberta. O que está em `files/` não é nota: não é indexado nem validado, e vai para o git com limite de tamanho e scanner de segredos. Uma tarefa fechada vai para `work/_archive/`, sai da busca e do `recall`, e os arquivos dela saem da árvore 30 dias depois (continuam no histórico do git). O ciclo completo está em [Área de trabalho](../guias/area-de-trabalho.md).
+
 ## O que fica fora do git
 
-A pasta `.cabecao/` é desta máquina: o banco local (`cabecao.db`, com o índice de busca, o grafo e os fatos), as travas e o estado do sync. Ela é refeita a partir das notas quando falta, nunca vai para o remoto e o sync a ignora mesmo que o seu `.gitignore` não a cite. Veja [Arquivos e diretórios](../referencia/arquivos.md).
+A pasta `.cabecao/` é desta máquina: o banco local (`cabecao.db`, com o índice de busca, o grafo e os fatos), as travas, o estado do sync e o estado das sessões dos [hooks](../guias/hooks.md) (`.cabecao/sessions/`). Ela é refeita a partir das notas quando falta, nunca vai para o remoto e o sync a ignora mesmo que o seu `.gitignore` não a cite. Veja [Arquivos e diretórios](../referencia/arquivos.md).
 
 ## `memory/_archive/`
 

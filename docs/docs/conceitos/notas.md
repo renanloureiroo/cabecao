@@ -1,12 +1,12 @@
 ---
 title: Tipos de nota e frontmatter
-description: Os 12 tipos de nota, para que serve cada um e o frontmatter que o Cabeção grava.
+description: Os 13 tipos de nota, para que serve cada um e o frontmatter que o Cabeção grava.
 sidebar_position: 2
 ---
 
 Toda nota é um arquivo `.md` com um bloco de frontmatter YAML no topo. O campo `type` diz o que a nota é e, portanto, em que pasta ela mora.
 
-## Os 12 tipos
+## Os 13 tipos
 
 | `type` | Pasta | Para quê |
 | --- | --- | --- |
@@ -22,6 +22,7 @@ Toda nota é um arquivo `.md` com um bloco de frontmatter YAML no topo. O campo 
 | `fact` | `memory/facts/` | Um fato atômico (sujeito, predicado, objeto) com período de validade |
 | `episode` | `memory/episodes/AAAA/MM/` | O registro de algo que aconteceu numa data |
 | `handoff` | `memory/handoffs/` | O fim de uma sessão: o que foi feito, o que falta, onde parou |
+| `task` | `work/<projeto>/<tarefa>/` | Uma tarefa em andamento na [área de trabalho](../guias/area-de-trabalho.md): estado, próximo passo, descobertas, diário. **Só as tools `work_start`, `work_save` e `work_close` (ou o `cabecao work`) a gravam** |
 
 ## Uma nota do wiki
 
@@ -77,6 +78,45 @@ updated: 2026-09-01
 ---
 Bruno Tavares lidera o Projeto Atlas desde setembro de 2026.
 ```
+
+## Uma tarefa
+
+A nota de uma tarefa tem os campos de uma nota comum e mais dois, opcionais: `branch` (a branch do git em que o trabalho acontece) e `ticket` (o ticket, como `ATL-42`, que também vai para `aliases` para a busca achar). O corpo tem seções de títulos fixos, que o `work_save` troca ou acrescenta:
+
+```markdown
+---
+id: 01M8WXVDPGX770XHSF870R5MVS
+type: task
+title: Migrar o rastreio para o SQS
+aliases: [ATL-42]
+scope: project:atlas
+branch: feat/rastreio-sqs
+ticket: ATL-42
+tags: []
+sources: []
+trust: medium
+origin: agent:claude-code
+created: 2026-12-03
+updated: 2026-12-03
+---
+# Migrar o rastreio para o SQS
+
+Ticket: ATL-42 · Branch: feat/rastreio-sqs
+
+## Objetivo
+
+Trocar o RabbitMQ pelo SQS nos consumidores de rastreio, sem perder mensagens.
+
+## Estado
+
+Consumidor de faturamento migrado e em produção; falta o de auditoria.
+
+## Próximo passo
+
+- Migrar o consumidor de auditoria
+```
+
+Uma tarefa aberta não tem `valid_until`. Ao fechar, ela ganha `valid_until` (o dia do fechamento) e `expires_at` (30 dias depois, o prazo dos arquivos temporários dela) e vai para `work/_archive/`. O ciclo inteiro está em [Área de trabalho](../guias/area-de-trabalho.md).
 
 ## Campos que o Cabeção cuida
 

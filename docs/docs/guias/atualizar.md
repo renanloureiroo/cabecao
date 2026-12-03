@@ -71,7 +71,7 @@ Uma mudança de esquema só sai em versão menor ou maior do pacote, nunca numa 
 
 ## O modelo do cérebro: `cabecao upgrade --template`
 
-O `init` grava um `AGENTS.md` (as regras do cérebro para os agentes), um `CLAUDE.md`, um `.gitignore` e um `.gitattributes`. Versões novas do Cabeção às vezes melhoram esse modelo: o `AGENTS.md` das betas `0.1.0-beta.0` e `beta.1`, por exemplo, ainda manda gravar o handoff com `remember`, e hoje há a tool `handoff_save`. Esses arquivos são seus, então a atualização é **opcional e nunca passa por cima do que você editou**:
+O `init` grava um `AGENTS.md` (as regras do cérebro para os agentes), um `CLAUDE.md`, um `.gitignore` e um `.gitattributes`. Versões novas do Cabeção às vezes melhoram esse modelo: o `AGENTS.md` das betas `0.1.0-beta.0` e `beta.1`, por exemplo, ainda manda gravar o handoff com `remember`, e hoje há a tool `handoff_save`; o das versões 1.0.0 e 1.1.0 não fala da [área de trabalho](./area-de-trabalho.md). Esses arquivos são seus, então a atualização é **opcional e nunca passa por cima do que você editou**:
 
 - um arquivo igual ao modelo de uma versão anterior (você nunca o editou) é trocado pelo atual;
 - um arquivo que você editou mostra a diferença e pergunta; sem terminal (ou se você disser não), fica como está, e o modelo atual vai para `.cabecao/template/<arquivo>`, para você comparar e juntar à mão; `--yes` troca sem perguntar;
@@ -79,7 +79,7 @@ O `init` grava um `AGENTS.md` (as regras do cérebro para os agentes), um `CLAUD
 - um arquivo que não existe não é recriado;
 - tudo num commit, que `cabecao undo --op <id>` desfaz.
 
-O `cabecao status` avisa quando há atualização do modelo. Num cérebro criado por uma dessas betas:
+O `cabecao status` avisa quando há atualização do modelo. Num cérebro criado por uma dessas versões:
 
 ```text
 $ cabecao upgrade --template --dry-run
@@ -125,6 +125,7 @@ Os painéis do Obsidian em `dashboards/` seguem a mesma regra pelo `cabecao obsi
 O npm não roda nada quando desinstala um pacote. Por isso, antes de tirar o programa, rode `cabecao uninstall`: ele tira desta máquina tudo o que o Cabeção pôs **fora do cérebro**:
 
 - o registro do servidor MCP em todos os clientes de IA (como `cabecao install-client --remove`);
+- os hooks do Cabeção nos clientes de IA (como `cabecao install-hooks --remove`; os seus ficam);
 - as skills que ele instalou (as que você alterou ficam);
 - o sync agendado (como `cabecao schedule off`);
 - a configuração da máquina (`~/.config/cabecao`, ou a pasta de `CABECAO_CONFIG_DIR`);

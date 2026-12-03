@@ -74,7 +74,7 @@ $ cabecao search "testes pagamento"
 
 - **Seus dados, num formato seu.** Markdown num repositório git que você controla. Abre no Obsidian, em qualquer editor, e continua seu se você parar de usar o Cabeção.
 - **Qualquer provedor.** GitHub, GitLab, Bitbucket, Gitea, um servidor seu ou só a sua máquina. Só git, sem API de provedor.
-- **Memória entre sessões e máquinas.** O que você ensina numa conversa volta na próxima, em qualquer cliente MCP.
+- **Memória entre sessões e máquinas.** O que você ensina numa conversa volta na próxima, em qualquer cliente MCP. O trabalho em andamento de uma tarefa fica numa área de trabalho própria, que outra sessão ou outro agente retoma de onde parou.
 - **Tudo reversível.** Cada gravação é um commit identificado; `cabecao undo` desfaz uma operação ou uma sessão inteira de um agente.
 - **Agentes com limites.** Regras e arquivos de instrução só mudam com o seu pedido explícito, confirmado; segredo nunca entra; e todo commit de agente leva a marca dele.
 - **Manutenção sem você olhando.** `cabecao consolidate --run` chama o Claude Code ou o Codex para consolidar a memória, só com as tools do Cabeção, e desfaz o que ficar pela metade.
@@ -101,7 +101,13 @@ Nos agentes com shell, as **skills** do Cabeção ensinam o agente a usar o cér
 cabecao install-skills
 ```
 
-No Claude Code, o plugin traz tudo junto (servidor embutido, briefing no início da sessão, sync no fim e as skills): `/plugin marketplace add renanloureiroo/cabecao` e `/plugin install cabecao@cabecao`.
+Os **hooks** fazem o cliente cobrar o agente: o briefing do cérebro no início da sessão, a busca no cérebro a cada pedido e um ponto de controle que pede para gravar o trabalho antes de parar. Quem grava é o agente; o hook de pedido usa o texto do pedido só para buscar e não o grava, e nenhum hook lê a transcrição da conversa. No Codex, no Cursor e no Gemini CLI, cada um com o que o cliente permite:
+
+```bash
+cabecao install-hooks
+```
+
+No Claude Code, o plugin traz tudo junto (servidor embutido, os hooks, sync no fim e as skills): `/plugin marketplace add renanloureiroo/cabecao` e `/plugin install cabecao@cabecao`.
 
 ## Recursos
 
@@ -111,6 +117,8 @@ No Claude Code, o plugin traz tudo junto (servidor embutido, briefing no início
 - Grafo: wikilinks, relações tipadas, fatos e menções sem link
 - Servidor MCP com 20 tools, plugin do Claude Code, pacote `.mcpb` do Claude Desktop e skills para os agentes com shell
 - Memória com ciclo de vida: handoff, duplicatas resolvidas, `lint`, `consolidate` (também com um agente sozinho), `forget`
+- Área de trabalho por projeto e tarefa (`work_start`, `work_save`, `work_close`, `cabecao work`): estado, próximo passo, descobertas, diário e arquivos temporários no git, com limite de tamanho e scanner de segredos
+- Hooks de cobrança no Claude Code (plugin), no Codex, no Cursor e no Gemini CLI (`install-hooks`)
 - `undo` por operação ou sessão; scanner de segredos; regras só com o seu pedido explícito
 - Obsidian com um comando (`obsidian setup`); `upgrade` e `uninstall`
 - Respostas com citações conferidas (`ask`), opcionais: desligadas por padrão, com o provedor que você ativar no terminal

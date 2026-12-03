@@ -65,6 +65,25 @@ O `status` mostra `Conflitos pendentes: 1` e o `doctor` dá um aviso. Junte a c�
 
 O sync para com `Sync: bloqueado. Possível segredo em ...` e diz arquivo, linha e regra. Tire o segredo do arquivo ou, se não for um, marque a linha com `cabecao:allow-secret`. Veja [Segurança](./seguranca.md#scanner-de-segredos).
 
+## Um arquivo temporário de tarefa não foi para o remoto
+
+O `work_save` (ou o `cabecao sync`) deixou fora do commit um arquivo de `work/<projeto>/<tarefa>/files/` e disse por quê: `too_large` (acima de 5 MiB), `secret` (possível segredo) ou `instruction_file` (nome como `CLAUDE.md` ou `AGENTS.md`). Ele fica só nesta máquina e entra no `.git/info/exclude` do cérebro, então some do `git status`. Isso é de propósito: o sync não para por causa dele.
+
+- **Grande demais:** divida o arquivo, comprima, ou guarde fora do cérebro e deixe na nota onde ele está.
+- **Segredo:** tire o segredo do arquivo. O marcador `cabecao:allow-secret` não vale nessa pasta.
+- **Era para ir mesmo:** corrija o arquivo, tire a linha dele do `.git/info/exclude` do cérebro e grave de novo (`work_save`, ou `cabecao sync`).
+
+Veja [Área de trabalho](./guias/area-de-trabalho.md#arquivos-temporários).
+
+## Hooks
+
+- **O agente foi cobrado para gravar e não era para ser:** o ponto de controle cobra quando os arquivos do projeto mudaram ou houve 20 ações desde a última gravação, sem saber se o trabalho importa. O agente pode encerrar sem gravar, e a cobrança não se repete para o mesmo estado. Para desligar só o ponto de controle: `CABECAO_HOOK_CHECKPOINT=off` no ambiente do cliente.
+- **Os hooks do Codex não rodam:** o Codex só roda hooks que você confiou. Abra `/hooks` no Codex e confie nos do Cabeção; ele pede de novo a cada mudança do comando (depois de atualizar o Cabeção, por exemplo).
+- **Os hooks rodam em dobro no Claude Code:** o plugin e o `install-hooks claude-code` juntos. Tire um: `cabecao install-hooks --remove claude-code`.
+- **Um hook aponta para um Node que não existe mais** (o `doctor` avisa): rode `cabecao install-hooks` de novo.
+
+Mais em [Hooks](./guias/hooks.md#problemas).
+
 ## Trava ou operação interrompida
 
 - **Outro sync rodando:** o `cabecao sync` sai com 0 sem fazer nada. Espere ele terminar.

@@ -4,7 +4,9 @@ description: O que pedir ao agente, o que ele grava e como isso aparece na próx
 sidebar_position: 4
 ---
 
-Com o servidor registrado, você não precisa chamar nenhuma tool à mão. O servidor MCP do Cabeção entrega ao agente, na conexão, instruções curtas: chamar `recall` no começo da tarefa, buscar antes de afirmar algo sobre o seu histórico, gravar o que for durável e deixar um handoff no fim. O `AGENTS.md` do cérebro diz o mesmo para quem lê os arquivos direto.
+Com o servidor registrado, você não precisa chamar nenhuma tool à mão. O servidor MCP do Cabeção entrega ao agente, na conexão, instruções curtas: chamar `recall` no começo da tarefa, buscar antes de afirmar algo sobre o seu histórico, guardar o trabalho que continua na [área de trabalho](../guias/area-de-trabalho.md), gravar o que for durável e deixar um handoff no fim. O `AGENTS.md` do cérebro diz o mesmo para quem lê os arquivos direto.
+
+No Claude Code com o [plugin](../guias/claude-code.md), e nos clientes em que você rodou [`cabecao install-hooks`](../guias/hooks.md), os hooks reforçam isso: o briefing chega sozinho no início da sessão e, se o agente for parar com trabalho não gravado, ele é lembrado de gravar.
 
 ## Uma sessão de exemplo
 
@@ -21,6 +23,7 @@ Um agente que segue as instruções faz as chamadas abaixo. Quantas e quais ele 
      "session_handle": "01M79DRQR6B9HR9GVZZZQ2JBHJ",
      "task": "revisar o PR do serviço de pagamentos",
      "rules": [],
+     "work": [],
      "handoff": null,
      "preferences": [],
      "gotchas": [],
@@ -96,7 +99,7 @@ Em outra máquina (depois de um `cabecao sync` na primeira), o mesmo pedido traz
 }
 ```
 
-(Cada item traz também `id`, `type`, `scope`, `validity`, `trust`, `origin`, `edited_by`, `sources` e `content_kind`, e a resposta traz também `session_handle`, `rules`, `memories` e outros campos; foram tirados aqui para caber.)
+(Cada item traz também `id`, `type`, `scope`, `validity`, `trust`, `origin`, `edited_by`, `sources` e `content_kind`, e a resposta traz também `session_handle`, `rules`, `work`, `memories` e outros campos; foram tirados aqui para caber.)
 
 ## Confira pelo terminal
 
@@ -133,7 +136,8 @@ Não gostou de algo? `cabecao undo --session 01M79DRQR6B9HR9GVZZZQ2JBHJ` desfaz 
 - "Lembre que eu prefiro X." vira uma `preference`.
 - "Anote que isso quebra quando Y." vira um `gotcha`.
 - "Registre que decidimos Z, porque W." vira uma `decision`.
-- "Antes de parar, deixe um handoff." vira um `handoff`, que o próximo `recall` traz primeiro.
+- "Abra uma tarefa para essa migração." vira uma tarefa na área de trabalho (`work_start`), que o agente atualiza com `work_save` e a próxima sessão retoma.
+- "Antes de parar, deixe um handoff." vira um `handoff`, que o próximo `recall` traz.
 - "O que eu decidi sobre filas em março?" faz o agente buscar com `as_of`.
 
 O que vale e o que não vale a pena guardar está em [O que lembrar](../guias/o-que-lembrar.md).

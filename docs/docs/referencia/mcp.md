@@ -334,6 +334,7 @@ Relatório de saúde por regras, sem LLM e só de leitura. Cada achado tem `rule
 | `broken_link` | aviso | Links para notas que não existem (fora de `raw/`) |
 | `expired_note` | info | Notas vencidas por `valid_until` ou `expires_at` que ninguém substituiu |
 | `unconfirmed_memory` | info | Preferências, armadilhas e procedimentos sem `confirmed` e sem atualização há 180 dias ou mais |
+| `stale_task` | aviso | Tarefas abertas da área de trabalho sem atualização há mais de 30 dias (sugere fechar com `work_close`) |
 | `unlinked_mention` | info | O nome de outra nota citado sem `[[link]]` (fora de `raw/`) |
 | `orphan_note` | info | Notas sem nenhum link de entrada nem de saída |
 | `agent_approved` | info | O que um agente gravou ou alterou com a confirmação do usuário (`approved_by: user` na nota ou o rodapé `Cabecao-Approved` no commit), para você revisar |

@@ -581,7 +581,7 @@ cabecao lint [--rule <rule>...] [--scope <scope>] [--limit <n>]
 
 | Option | What it does |
 | --- | --- |
-| `--rule <rule>` | Only these rules (repeat, or separate with commas): `invalid_frontmatter`, `fact_contradiction`, `conflict_copy`, `broken_link`, `expired_note`, `unconfirmed_memory`, `unlinked_mention`, `orphan_note`, `agent_approved` |
+| `--rule <rule>` | Only these rules (repeat, or separate with commas): `invalid_frontmatter`, `fact_contradiction`, `conflict_copy`, `broken_link`, `expired_note`, `unconfirmed_memory`, `stale_task`, `unlinked_mention`, `orphan_note`, `agent_approved` |
 | `--scope <scope>` | `global` or `project:<name>` (which includes global) |
 | `--limit <n>` | Maximum findings, from 1 to 1000 (default: 200) |
 
@@ -1059,7 +1059,7 @@ cabecao work start|save|close --json-input < input.json
 $ cabecao work start --session 01M8WSCGCB3ER4T5NGEHM5TF1T --scope project:atlas --title "Migrar o rastreio" --ticket ATL-42 --branch feat/rastreio
 Tarefa criada: Migrar o rastreio (work/atlas/migrar-o-rastreio/migrar-o-rastreio.md; commit 5a9f151abe, operação 01M8WSCFZ1Y28KX006KTCHHYCB).
 Ligada a: branch feat/rastreio · ticket ATL-42
-Pasta dos arquivos temporários: ~/cabecao/work/atlas/migrar-o-rastreio/files
+Pasta dos arquivos temporários: /Users/voce/cabecao/work/atlas/migrar-o-rastreio/files
 ...
 
 $ cabecao work save --session 01M8WSCGCB3ER4T5NGEHM5TF1T --state "Faturamento migrado; falta a auditoria." --done "Migrei o consumidor de faturamento." --next "Migrar a auditoria" --finding "O lote máximo do SQS é 10."

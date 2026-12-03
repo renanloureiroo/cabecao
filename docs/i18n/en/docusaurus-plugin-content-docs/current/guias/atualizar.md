@@ -71,7 +71,7 @@ A schema change only ships in a minor or major version of the package, never in 
 
 ## The brain template: `cabecao upgrade --template`
 
-`init` writes an `AGENTS.md` (the brain's rules for agents), a `CLAUDE.md`, a `.gitignore` and a `.gitattributes`. New Cabeção versions sometimes improve that template: the `AGENTS.md` from betas `0.1.0-beta.0` and `beta.1`, for example, still tells agents to save the handoff with `remember`, and today there is the `handoff_save` tool. These files are yours, so the update is **optional and never overwrites what you edited**:
+`init` writes an `AGENTS.md` (the brain's rules for agents), a `CLAUDE.md`, a `.gitignore` and a `.gitattributes`. New Cabeção versions sometimes improve that template: the `AGENTS.md` from betas `0.1.0-beta.0` and `beta.1`, for example, still tells agents to save the handoff with `remember`, and today there is the `handoff_save` tool; the one from versions 1.0.0 and 1.1.0 does not mention the [work area](./area-de-trabalho.md). These files are yours, so the update is **optional and never overwrites what you edited**:
 
 - a file equal to the template of an earlier version (you never edited it) is replaced with the current one;
 - a file you edited shows the diff and asks; without a terminal (or if you say no), it stays as is, and the current template goes to `.cabecao/template/<file>`, for you to compare and merge by hand; `--yes` replaces without asking;
@@ -79,7 +79,7 @@ A schema change only ships in a minor or major version of the package, never in 
 - a file that does not exist is not recreated;
 - everything goes in one commit, which `cabecao undo --op <id>` undoes.
 
-`cabecao status` tells you when there is a template update. On a brain created by one of those betas:
+`cabecao status` tells you when there is a template update. On a brain created by one of those versions:
 
 ```text
 $ cabecao upgrade --template --dry-run
@@ -125,6 +125,7 @@ The Obsidian dashboards in `dashboards/` follow the same rule through `cabecao o
 npm runs nothing when it uninstalls a package. That is why, before removing the program, you run `cabecao uninstall`: it removes from this machine everything Cabeção put **outside the brain**:
 
 - the MCP server registration in every AI client (like `cabecao install-client --remove`);
+- Cabeção's hooks in the AI clients (like `cabecao install-hooks --remove`; yours stay);
 - the skills it installed (the ones you edited stay);
 - the scheduled sync (like `cabecao schedule off`);
 - the machine configuration (`~/.config/cabecao`, or the `CABECAO_CONFIG_DIR` folder);

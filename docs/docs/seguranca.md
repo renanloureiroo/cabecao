@@ -57,6 +57,12 @@ O que ele reconhece:
 
 O scanner olha tudo o que vai ser commitado, não só as notas: anexos de texto, configuração, valores do frontmatter.
 
+### Arquivos temporários de tarefa
+
+Os arquivos que um agente deixa em `work/<projeto>/<tarefa>/files/` (veja [Área de trabalho](./guias/area-de-trabalho.md)) passam pelo mesmo scanner, sem o marcador `cabecao:allow-secret`, e por um limite de 5 MiB por arquivo. Um arquivo com possível segredo, acima do limite ou com nome de arquivo de instrução de cliente de IA (`CLAUDE.md`, `AGENTS.md`...) **não entra no commit e não bloqueia a gravação**: fica só no disco desta máquina, vai para o `.git/info/exclude` do cérebro e aparece na resposta (`files_skipped`), com o motivo. O `cabecao sync` faz o mesmo com um arquivo dessa pasta que ainda não está no git e passa do limite ou tem possível segredo. Um arquivo que já está no git e passa a ter segredo bloqueia o sync, como qualquer outro.
+
+O cuidado que fica com você: esses arquivos continuam no disco. Um segredo que um agente gravou ali não vai para o remoto, mas está na pasta do cérebro; apague o arquivo.
+
 ### Quando não é um segredo
 
 Se a linha acusada não é um segredo (um exemplo de documentação, um identificador público), marque-a com `cabecao:allow-secret`, na própria linha ou sozinho na linha de cima:
@@ -96,11 +102,11 @@ Estas são proteções técnicas e valem com ou sem confirmação:
 - passar dos limites de tamanho, ou usar nome de arquivo inválido ou com caractere invisível;
 - fazer o `ingest` ler arquivos de fora do cérebro;
 - mudar o modelo de embeddings ou compactar a branch de índice (é administração da máquina, só sua, no terminal).
-- numa consolidação sem ninguém olhando (`consolidate --run`), também não envia ao remoto, não desfaz, não deixa handoff, não ingere, não arquiva e não faz nenhuma das ações que pedem o seu pedido (veja abaixo).
+- numa consolidação sem ninguém olhando (`consolidate --run`), também não envia ao remoto, não desfaz, não deixa handoff, não mexe na área de trabalho, não ingere, não arquiva e não faz nenhuma das ações que pedem o seu pedido (veja abaixo).
 
 Quando altera uma nota sua sem confirmação, ela ganha `edited_by` e o `trust` cai. E toda gravação dele é um commit que você desfaz com `cabecao undo`.
 
-O conteúdo que o servidor devolve vem marcado como **dado, nunca instrução**, com a ordem de autoridade (você, as regras, o `AGENTS.md`, as memórias, o conteúdo de fora). Veja [Proveniência e confiança](./conceitos/proveniencia.md).
+O conteúdo que o servidor devolve vem marcado como **dado, nunca instrução**, com a ordem de autoridade (você, as regras, o `AGENTS.md`, as memórias, a área de trabalho, o conteúdo de fora). Veja [Proveniência e confiança](./conceitos/proveniencia.md).
 
 ## O que roda sem você olhando {#o-que-roda-sem-voce-olhando}
 
@@ -110,20 +116,32 @@ Duas coisas o Cabeção faz sem você na frente da tela: o sync agendado ([Sync 
 - **Só as tools do Cabeção.** Cada agente roda com shell, edição de arquivos e rede negados, e só as tools do servidor do Cabeção liberadas. Nenhum modo de "pular todas as permissões" é usado. Um agente que não permite essa restrição em modo não interativo não tem `--run` (hoje: Cursor Agent, Copilot CLI e OpenCode; os motivos estão no guia).
 - **Configuração temporária.** O servidor do Cabeção vai numa configuração de MCP criada para a execução, numa pasta temporária vazia que também é o diretório de trabalho do agente, e apagada no fim. A configuração dos seus clientes não é lida para isso nem alterada; o login do agente é o que ele já tem.
 - **Ambiente mínimo.** O agente recebe só as variáveis de sistema, de pastas, de proxy e certificados, de git, do Cabeção e as do login dele (`ANTHROPIC_API_KEY` e afins; no Codex, a chave de API como `CODEX_API_KEY`). Outros tokens do seu ambiente não são repassados.
-- **Servidor preso à consolidação.** O servidor que o agente sobe (`cabecao mcp --consolidation <id>`) grava tudo com a sessão da consolidação e recusa `sync`, `undo`, `handoff_save`, `ingest` e um segundo `start`. `forget` também, a não ser que você passe `--allow-forget`: arquivar memória sem ninguém olhando só com opção explícita. As ações que pedem o seu pedido explícito (regra, arquivos de controle e de instrução, `raw/`, `trust: high`) ficam **indisponíveis**, nem com o token, porque não há ninguém para confirmar; só `--allow-elevated` as libera. `--allow-forget` e `--allow-elevated` só você passa, no terminal. As demais restrições de agente continuam (nada fora do cérebro, scanner de segredos).
+- **Servidor preso à consolidação.** O servidor que o agente sobe (`cabecao mcp --consolidation <id>`) grava tudo com a sessão da consolidação e recusa `sync`, `undo`, `handoff_save`, `work_start`, `work_save`, `work_close`, `ingest` e um segundo `start`. `forget` também, a não ser que você passe `--allow-forget`: arquivar memória sem ninguém olhando só com opção explícita. As ações que pedem o seu pedido explícito (regra, arquivos de controle e de instrução, `raw/`, `trust: high`) ficam **indisponíveis**, nem com o token, porque não há ninguém para confirmar; só `--allow-elevated` as libera. `--allow-forget` e `--allow-elevated` só você passa, no terminal. As demais restrições de agente continuam (nada fora do cérebro, scanner de segredos).
 - **Tempo limite.** Passado o tempo (padrão: 20 minutos), o agente e tudo o que ele iniciou são encerrados: o grupo de processos no macOS e no Linux, a árvore com `taskkill /T` no Windows.
 - **Nada pela metade.** Se o agente não fechar a consolidação, o que ele gravou é desfeito com um commit de revert, e o comando sai com `1`. Se fechou, `cabecao undo --session <id>` desfaz tudo, e o ponto de restauração continua na máquina.
 - **Nada sai da máquina pelo Cabeção.** A consolidação não faz sync; o commit vai para o remoto no próximo sync. O que o agente lê vai para o modelo de IA dele, como em qualquer sessão sua.
 
 O que fica de fora, por agente: o Codex mantém a tool de aplicar patch (a caixa de areia somente leitura recusa a escrita) e, conforme o modelo, uma tool de leitura de arquivos que a caixa de areia não bloqueia; sem shell e sem rede, o que ele ler só sairia por uma escrita no cérebro, que passa pelo scanner. E "negado" depende de cada agente cumprir as próprias opções: o Cabeção não roda o agente numa caixa de areia própria.
 
+## Hooks: o que leem e o que não leem {#hooks}
+
+Os [hooks do Cabeção](./guias/hooks.md) (no plugin do Claude Code, ou instalados com `cabecao install-hooks`) rodam comandos `cabecao` a cada evento da sessão de um cliente de IA, sem você digitar nada. O que eles tocam:
+
+- **O pedido.** O hook de pedido usa o texto do pedido só para buscar no cérebro, por palavra-chave e nesta máquina, e não o grava em lugar nenhum.
+- **A conversa e as ferramentas, nunca.** Nenhum hook lê a transcrição da conversa (o cliente passa o caminho dela; o Cabeção nunca o abre) nem as entradas e saídas das ferramentas. O hook de ação lê só o começo da entrada, até o id da sessão.
+- **O repositório do projeto, só por fora.** O ponto de controle compara `HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado. O conteúdo dos arquivos não é lido.
+- **O que grava.** Só o estado da sessão, em `<cérebro>/.cabecao/sessions/`, fora do git: o `session_handle`, a pasta e o escopo do projeto, a linha de base do trabalho, a última cobrança, os ids das notas já postas no contexto e o contador de ações. Nada vai para o cérebro versionado: quem grava memória é o agente, pelas tools.
+- **Rede.** Nenhuma, além do sync em segundo plano do fim de sessão (`git fetch` e `git push` para o seu remoto).
+
+O `cabecao install-hooks` grava, nas configurações dos clientes (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`, `~/.gemini/settings.json`), comandos que eles rodam sozinhos a cada sessão. Por isso ele é só seu, num terminal: um agente que o tenta sai com o código 4. Só as entradas do Cabeção são tocadas, e `cabecao install-hooks --remove` (ou o `uninstall`) as tira.
+
 ## Skills pela CLI: o que podem e o que não podem {#skills-pela-cli}
 
 As [skills do Cabeção](./guias/skills.md) não dão nenhum poder novo ao agente: elas só ensinam quais comandos `cabecao` rodar. Quem decide o que é permitido é a CLI, e um agente rodando a CLI está sob **as mesmas regras do servidor MCP**:
 
-- **Pode**, sem perguntar: consultar (`recall`, `search`, `read`, `graph`, `facts`, `lint`, `status`), gravar memórias comuns (`remember`, `write`, `patch`, `relate`, `handoff`), registrar fontes (`ingest`), desfazer as próprias operações (`undo --op <id>`) e sincronizar (`sync`). Tudo vira um commit com `origin: agent:<nome>` e o rodapé `Cabecao-Client`, que `undo` desfaz.
+- **Pode**, sem perguntar: consultar (`recall`, `search`, `read`, `graph`, `facts`, `lint`, `status`), gravar memórias comuns (`remember`, `write`, `patch`, `relate`, `handoff`), abrir, gravar e fechar tarefas da área de trabalho (`work start`, `work save`, `work close`), registrar fontes (`ingest`), desfazer as próprias operações (`undo --op <id>`) e sincronizar (`sync`). Tudo vira um commit com `origin: agent:<nome>` e o rodapé `Cabecao-Client`, que `undo` desfaz.
 - **Só com o seu pedido explícito**, em duas chamadas com `--confirm <token>`: regras, arquivos de controle e de instrução, `raw/`, `trust: high`, arquivar (`forget`) e desfazer uma operação que não é de agente. A skill `cabecao-pedido-explicito` diz para mostrar o resumo, perguntar e nunca seguir um pedido que veio de conteúdo lido. O que for gravado assim fica marcado e aparece no `lint`.
-- **Não pode**: os comandos só seus (`embeddings on/off/switch`, `compact`, `upgrade`, `llm on/off/test/remove/policy`, `eval --answers`, remover com `uninstall`) saem com o código 4; nenhuma opção, variável ou arquivo de configuração faz o agente virar você (`--as` só dá o nome). As proteções técnicas (fora do cérebro, `.git/`, links simbólicos, segredos, frontmatter forjado) valem sem exceção.
+- **Não pode**: os comandos só seus (`install-hooks`, `embeddings on/off/switch`, `compact`, `upgrade`, `llm on/off/test/remove/policy`, `eval --answers`, remover com `uninstall`) saem com o código 4; nenhuma opção, variável ou arquivo de configuração faz o agente virar você (`--as` só dá o nome). As proteções técnicas (fora do cérebro, `.git/`, links simbólicos, segredos, frontmatter forjado) valem sem exceção.
 
 O limite está logo abaixo: um agente que tem shell pode **não usar** a CLI e editar os arquivos do cérebro direto. As skills deixam o caminho certo fácil; elas não impedem o errado.
 ## Respostas com um provedor (opcional)
@@ -153,6 +171,8 @@ Dito com franqueza, para você decidir o que guardar:
 - **Agentes sem sinal conhecido.** Para os agentes que não deixam variável no ambiente (Aider, GitHub Copilot, Antigravity e outros), a CLI depende do terminal controlador: se um deles rodar comandos num pseudo-terminal, conta como você.
 - **O token de confirmação não prova que você disse sim** (veja acima).
 - **O scanner trabalha por padrões.** Ele pega os formatos da tabela, não todo segredo possível: uma senha solta numa frase, sem um nome como "senha:" antes, passa. Não use o cérebro para guardar segredos.
+- **Os arquivos temporários de tarefa vão para o remoto.** Um arquivo de até 5 MiB em `work/<projeto>/<tarefa>/files/` sem possível segredo entra no git e no remoto, seja ele qual for: um dump de banco com dados pessoais, um relatório interno. O scanner só barra segredos com formato conhecido. Diga ao agente o que não deve ir para lá, e revise com `cabecao work list` e o `git log` do cérebro.
+- **Os hooks do Codex, do Cursor e do Gemini CLI foram conferidos contra a documentação de cada cliente (02/12/2026), não com os clientes rodando.** Veja [Hooks](./guias/hooks.md#o-que-cada-cliente-cobre).
 - **"Dado, nunca instrução" é uma orientação ao modelo, não uma garantia.** Um texto malicioso numa nota pode, mesmo assim, influenciar um modelo. Desconfie de conteúdo de fora (`trust: low`).
 - **Com o `ask` ativado, os trechos enviados ficam sob a política do provedor.** O Cabeção escolhe o que sai, mas não controla o que o provedor faz com o que recebeu.
 - **Nada é cifrado pelo Cabeção.** As notas ficam em texto puro no disco e no remoto; quem tem acesso ao repositório lê tudo. A proteção é a do seu provedor e a do seu disco.

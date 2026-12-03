@@ -6,7 +6,7 @@
 
 Seu segundo cérebro em Markdown e git, para você e seus agentes de IA, servido por MCP.
 
-Suas notas são arquivos Markdown num repositório git seu, em qualquer provedor (GitHub, GitLab, Bitbucket, Gitea, servidor próprio ou só a sua máquina). Os agentes de IA (Claude Code, Claude Desktop, Codex, Cursor, VS Code, Antigravity, Gemini CLI) consultam e gravam nelas pelo servidor MCP do `cabecao` ou, nos agentes com shell, pelas skills do Cabeção, que usam a própria CLI (`cabecao install-skills`). Cada gravação vira um commit que você desfaz com um comando.
+Suas notas são arquivos Markdown num repositório git seu, em qualquer provedor (GitHub, GitLab, Bitbucket, Gitea, servidor próprio ou só a sua máquina). Os agentes de IA (Claude Code, Claude Desktop, Codex, Cursor, VS Code, Antigravity, Gemini CLI) consultam e gravam nelas pelo servidor MCP do `cabecao` ou, nos agentes com shell, pelas skills do Cabeção, que usam a própria CLI (`cabecao install-skills`). O trabalho em andamento de uma tarefa fica numa área de trabalho (`work/`), que outra sessão ou outro agente retoma, e os hooks (`cabecao install-hooks`, ou o plugin do Claude Code) trazem o briefing no início da sessão e pedem ao agente para gravar antes de parar. Cada gravação vira um commit que você desfaz com um comando.
 
 *English: Cabeção is a personal second brain. Your notes are Markdown files in a git repository you own, on any host, and AI agents read and write them through a local MCP server. Every write is a commit you can undo. The CLI prints its messages in Portuguese for now. Documentation in English: <https://renanloureiroo.github.io/cabecao/en/>.*
 

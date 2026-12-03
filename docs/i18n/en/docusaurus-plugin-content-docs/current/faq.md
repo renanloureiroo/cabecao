@@ -23,11 +23,23 @@ Yes. Obsidian is optional: the notes are Markdown files that any editor opens, a
 
 ## Which AI clients work?
 
-Any client that speaks MCP over stdio. `install-client` registers the server automatically in Claude Code, Claude Desktop, Codex, Cursor, VS Code, Antigravity, and Gemini CLI. For another client, `cabecao install-client --print` shows the configuration to copy.
+Any client that speaks MCP over stdio. `install-client` registers the server automatically in Claude Code, Claude Desktop, Codex, Cursor, VS Code, Antigravity, and Gemini CLI. For another client, `cabecao install-client --print` shows the configuration to copy. In Claude Code, the plugin also brings the hooks; in Codex, Cursor, and Gemini CLI, `cabecao install-hooks` installs them, each with what the client allows (see [Hooks](./guias/hooks.md)).
 
 ## Will the agent fill the brain with junk?
 
-It saves what the instructions ask for (what is durable and non-obvious) and what you ask for. Everything becomes a commit tagged with the session, so `cabecao undo --list` shows what went in and `cabecao undo --session <id>` removes a whole session. A rule only goes in with your explicit, confirmed request. See [What to remember](./guias/o-que-lembrar.md).
+In the durable memory, it saves what the instructions ask for (what is durable and non-obvious) and what you ask for. The progress of a task goes to the [work area](./guias/area-de-trabalho.md), kept apart, and leaves search when the task closes. Everything becomes a commit tagged with the session, so `cabecao undo --list` shows what went in and `cabecao undo --session <id>` removes a whole session. A rule only goes in with your explicit, confirmed request. See [What to remember](./guias/o-que-lembrar.md).
+
+## Do the hooks read my conversations?
+
+No. The prompt hook uses the request text only to search the brain and does not save it; no hook reads the conversation transcript or the tools' inputs and outputs. What the hooks save is only the session state, in `.cabecao/sessions/`, outside git. See [Hooks](./guias/hooks.md#what-the-hooks-read-and-what-they-do-not).
+
+## The agent asked to save for no reason. How do I turn that off?
+
+That is the hooks' checkpoint: at the end of an answer, if the project files changed or there were 20 actions since the last save, it asks the agent once to save the work, and the agent can end if there was nothing to keep. To turn off only the checkpoint, set `CABECAO_HOOK_CHECKPOINT=off` in the AI client's environment. To remove the hooks: `cabecao install-hooks --remove` (or, in Claude Code, the plugin).
+
+## What is the difference between a handoff and a task?
+
+The handoff is a short note from the end of a session: what was done, what is left. The task, in the [work area](./guias/area-de-trabalho.md), is the work in progress that spans several sessions and agents, with state, plan, findings, journal, and temporary files. With an open task, `work_save` plays the role of the handoff.
 
 ## Can I use the same brain across several projects?
 
@@ -35,7 +47,7 @@ Yes. Use `scope: project:<nome>` for anything that only applies to one project. 
 
 ## What if I stop using Cabeção?
 
-Nothing changes in your notes: they are Markdown in a git repository. Run `cabecao uninstall`: it removes from this machine the registrations in the clients, the skills, the scheduled sync, the configuration and the cache, never the brain. Then, if you want, delete the brain's `.cabecao/` folder (this machine's database, index and locks, outside git). The rest is yours.
+Nothing changes in your notes: they are Markdown in a git repository. Run `cabecao uninstall`: it removes from this machine the registrations in the clients, the hooks, the skills, the scheduled sync, the configuration and the cache, never the brain. Then, if you want, delete the brain's `.cabecao/` folder (this machine's database, index and locks, outside git). The rest is yours.
 
 ## Why "Cabeção"?
 

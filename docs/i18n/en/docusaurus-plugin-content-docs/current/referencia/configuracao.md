@@ -25,7 +25,7 @@ sidebar_position: 3
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
 | `schemaVersion` | integer | `1` | Version of the brain format. A brain with a higher version than this Cabeção understands asks you to update Cabeção |
-| `noteDirs` | list of folders | `["wiki", "memory", "raw"]` | Where the notes live, relative to the root. `"."` is the whole root (an adopted vault with loose notes at the root). Hidden folders do not count |
+| `noteDirs` | list of folders | `["wiki", "memory", "raw"]` | Where the notes live, relative to the root. `"."` is the whole root (an adopted vault with loose notes at the root). Hidden folders do not count. The work area (`work/`) is always indexed and is not part of this list: that way an older Cabeção can still open the brain |
 | `indexMd` | `.md` path | `"index.md"` | Where the catalog is generated |
 | `relations` | list of names | `[]` | Your own typed relations, in addition to the six built-in ones |
 | `commit` | object | absent | The template for commit subjects |

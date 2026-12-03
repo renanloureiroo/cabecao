@@ -23,11 +23,23 @@ Sim. O Obsidian é opcional: as notas são arquivos Markdown que qualquer editor
 
 ## Quais clientes de IA funcionam?
 
-Qualquer cliente que fale MCP por stdio. O `install-client` registra o servidor sozinho no Claude Code, Claude Desktop, Codex, Cursor, VS Code, Antigravity e Gemini CLI. Para outro cliente, `cabecao install-client --print` mostra a configuração para copiar.
+Qualquer cliente que fale MCP por stdio. O `install-client` registra o servidor sozinho no Claude Code, Claude Desktop, Codex, Cursor, VS Code, Antigravity e Gemini CLI. Para outro cliente, `cabecao install-client --print` mostra a configuração para copiar. No Claude Code, o plugin traz também os hooks; no Codex, no Cursor e no Gemini CLI, `cabecao install-hooks` os instala, cada um com o que o cliente permite (veja [Hooks](./guias/hooks.md)).
 
 ## O agente vai encher o cérebro de bobagem?
 
-Ele grava o que as instruções pedem (o durável e não óbvio) e o que você pedir. Tudo vira commit com a sessão marcada, então `cabecao undo --list` mostra o que entrou e `cabecao undo --session <id>` tira uma sessão inteira. Regra só entra com o seu pedido explícito, confirmado. Veja [O que lembrar](./guias/o-que-lembrar.md).
+Na memória durável, ele grava o que as instruções pedem (o durável e não óbvio) e o que você pedir. O andamento de uma tarefa vai para a [área de trabalho](./guias/area-de-trabalho.md), separado, e sai da busca quando a tarefa fecha. Tudo vira commit com a sessão marcada, então `cabecao undo --list` mostra o que entrou e `cabecao undo --session <id>` tira uma sessão inteira. Regra só entra com o seu pedido explícito, confirmado. Veja [O que lembrar](./guias/o-que-lembrar.md).
+
+## Os hooks leem as minhas conversas?
+
+Não. O hook de pedido usa o texto do pedido só para buscar no cérebro e não o grava; nenhum hook lê a transcrição da conversa nem as entradas e saídas das ferramentas. O que os hooks gravam é só o estado da sessão, em `.cabecao/sessions/`, fora do git. Veja [Hooks](./guias/hooks.md#o-que-os-hooks-leem-e-o-que-não-leem).
+
+## O agente me pediu para gravar sem motivo. Como desligo isso?
+
+É o ponto de controle dos hooks: ao fim de uma resposta, se os arquivos do projeto mudaram ou houve 20 ações desde a última gravação, ele pede uma vez ao agente para gravar o trabalho, e o agente pode encerrar se não havia nada a guardar. Para desligar só ele, defina `CABECAO_HOOK_CHECKPOINT=off` no ambiente do cliente de IA. Para tirar os hooks: `cabecao install-hooks --remove` (ou, no Claude Code, o plugin).
+
+## Qual é a diferença entre um handoff e uma tarefa?
+
+O handoff é um recado curto do fim de uma sessão: o que foi feito, o que falta. A tarefa, na [área de trabalho](./guias/area-de-trabalho.md), é o trabalho em andamento que atravessa várias sessões e agentes, com estado, plano, descobertas, diário e arquivos temporários. Com uma tarefa aberta, o `work_save` faz o papel do handoff.
 
 ## Posso usar o mesmo cérebro em vários projetos?
 
@@ -35,7 +47,7 @@ Sim. Use `scope: project:<nome>` no que só vale num projeto. Uma busca ou um `r
 
 ## E se eu parar de usar o Cabeção?
 
-Nada muda nas suas notas: elas são Markdown num repositório git. Rode `cabecao uninstall`: ele tira desta máquina os registros nos clientes, as skills, o sync agendado, a configuração e o cache, nunca o cérebro. Depois, se quiser, apague a pasta `.cabecao/` do cérebro (banco, índice e travas desta máquina, fora do git). O resto é seu.
+Nada muda nas suas notas: elas são Markdown num repositório git. Rode `cabecao uninstall`: ele tira desta máquina os registros nos clientes, os hooks, as skills, o sync agendado, a configuração e o cache, nunca o cérebro. Depois, se quiser, apague a pasta `.cabecao/` do cérebro (banco, índice e travas desta máquina, fora do git). O resto é seu.
 
 ## Por que "Cabeção"?
 

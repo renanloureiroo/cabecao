@@ -9,12 +9,13 @@ sidebar_position: 5
 ## What it does, in order
 
 1. **Takes the sync lock.** If another sync is already running, it exits with 0 and does nothing.
-2. **Scans for secrets in what you edited outside Cabeção** (in Obsidian, in an editor) and puts those changes in a commit.
-3. **Fetches the remote** (`git fetch`), with a timeout.
-4. **Merges in memory**: it computes the merge result without touching the working folder. There is no half-finished rebase left behind if something fails.
-5. **Applies everything at once** to the working folder and regenerates `index.md`.
-6. **Scans for secrets in what is about to go out** and only then **pushes** (`git push`). If the push is rejected because the remote moved in the meantime, it goes back to step 3 and tries again.
-7. **Updates the local index** with what arrived.
+2. **Cleans up the work area**: it deletes from the tree the `files/` folder of tasks closed more than 30 days ago, in a commit (the files stay in the git history). It is best effort: an error here becomes a warning and the sync goes on.
+3. **Scans for secrets in what you edited outside Cabeção** (in Obsidian, in an editor) and puts those changes in a commit.
+4. **Fetches the remote** (`git fetch`), with a timeout.
+5. **Merges in memory**: it computes the merge result without touching the working folder. There is no half-finished rebase left behind if something fails.
+6. **Applies everything at once** to the working folder and regenerates `index.md`.
+7. **Scans for secrets in what is about to go out** and only then **pushes** (`git push`). If the push is rejected because the remote moved in the meantime, it goes back to step 4 and tries again.
+8. **Updates the local index** with what arrived.
 
 Sync uses git and the credentials your git already uses. It never asks for a password: it runs without a terminal, so a credential that would have to be typed fails with a clear message (see [Troubleshooting](../problemas.md)).
 
@@ -24,7 +25,24 @@ Everything git does not ignore: notes, attachments, `dashboards/`, `AGENTS.md`, 
 
 - what the brain's `.gitignore` excludes (the template already ignores the Obsidian window state and system clutter, like `.DS_Store`);
 - the `.cabecao/` folder, at any level, even if `.gitignore` does not list it;
-- the atomic write temporary files (`.cabecao-<pid>-<hex>.tmp`).
+- the atomic write temporary files (`.cabecao-<pid>-<hex>.tmp`);
+- the task temporary files that stayed only on this machine (below).
+
+## Task temporary files
+
+The files in `work/<project>/<task>/files/` (see [Work area](../guias/area-de-trabalho.md)) go to the remote like any file, with two exceptions. A file that is not in git yet and is over 5 MiB, or has a possible secret, **does not block the sync and is not committed**: it stays only on this machine, goes into the brain's `.git/info/exclude` (it leaves `git status`), and the sync warns about it. The `cabecao:allow-secret` marker does not apply in that folder, because the ones writing there are agents.
+
+```text
+$ cabecao sync
+Sync: ok. 4 commits enviados. Um arquivo temporário de tarefa ficou fora do git, só nesta máquina (...)
+Recebidos: 0 commits · enviados: 4 · criados neste sync: 0
+Área de trabalho: arquivos de 1 tarefa fechada há mais de 30 dias apagados da árvore (continuam no histórico do git):
+  work/_archive/atlas/migrar-o-rastreio/files (2 arquivos)
+Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):
+  work/atlas/relatorio/files/dump.sql: grande demais (13002342 bytes; o limite é 5242880 por arquivo)
+```
+
+Outside `files/`, nothing changes: a secret blocks the sync. And a file in `files/` that **is already** in git and comes to have a secret also blocks it, like any tracked file.
 
 ## A regular sync
 
@@ -69,7 +87,7 @@ Other cases:
 | --- | --- | --- |
 | `ok` | 0 | Finished |
 | `busy` | 0 | Another sync was already running |
-| `blocked` | 1 | Found a possible secret, or there is a half-finished git operation in the folder. Nothing was committed or pushed |
+| `blocked` | 1 | Found a possible secret (other than in new task temporary files, which stay only on this machine), or there is a half-finished git operation in the folder. Nothing was committed or pushed |
 | `offline` | 1 | The remote did not respond. The changes stay in local commits and go out on the next sync |
 | `error` | 1 | Another failure; the message tells you what to do |
 

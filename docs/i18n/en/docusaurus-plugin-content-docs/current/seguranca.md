@@ -57,6 +57,12 @@ What it recognizes:
 
 The scanner looks at everything that is about to be committed, not only notes: text attachments, configuration, frontmatter values.
 
+### Task temporary files
+
+The files an agent leaves in `work/<project>/<task>/files/` (see [Work area](./guias/area-de-trabalho.md)) go through the same scanner, without the `cabecao:allow-secret` marker, and through a limit of 5 MiB per file. A file with a possible secret, over the limit, or named like an AI client instruction file (`CLAUDE.md`, `AGENTS.md`...) **does not get into the commit and does not block the save**: it stays only on this machine's disk, goes into the brain's `.git/info/exclude`, and shows up in the response (`files_skipped`), with the reason. `cabecao sync` does the same with a file in that folder that is not in git yet and is over the limit or has a possible secret. A file that is already in git and starts to contain a secret blocks the sync, like any other.
+
+The care left to you: those files stay on disk. A secret an agent wrote there does not go to the remote, but it is in the brain's folder; delete the file.
+
 ### When it is not a secret
 
 If the flagged line is not a secret (a documentation example, a public identifier), mark it with `cabecao:allow-secret`, on the line itself or alone on the line above:
@@ -96,11 +102,11 @@ These are technical protections and hold with or without confirmation:
 - exceed the size limits, or use an invalid file name or one with an invisible character;
 - make `ingest` read files outside the brain;
 - change the embeddings model or compact the index branch (that is machine administration, only yours, at the terminal).
-- in a consolidation with nobody watching (`consolidate --run`), also does not push to the remote, undo, leave a handoff, ingest, archive, or do any of the actions that need your request (see below).
+- in a consolidation with nobody watching (`consolidate --run`), also does not push to the remote, undo, leave a handoff, touch the work area, ingest, archive, or do any of the actions that need your request (see below).
 
 When it changes one of your notes without confirmation, the note gets `edited_by` and its `trust` drops. And every write it makes is a commit you undo with `cabecao undo`.
 
-The content the server returns is marked as **data, never instruction**, with the order of authority (you, the rules, `AGENTS.md`, the memories, outside content). See [Provenance and trust](./conceitos/proveniencia.md).
+The content the server returns is marked as **data, never instruction**, with the order of authority (you, the rules, `AGENTS.md`, the memories, the work area, outside content). See [Provenance and trust](./conceitos/proveniencia.md).
 
 ## What runs with nobody watching {#o-que-roda-sem-voce-olhando}
 
@@ -110,20 +116,32 @@ Cabeção does two things without you in front of the screen: the scheduled sync
 - **Only Cabeção's tools.** Each agent runs with shell, file editing, and network denied, and only the Cabeção server's tools allowed. No "skip all permissions" mode is used. An agent that does not allow this restriction in non-interactive mode has no `--run` (today: Cursor Agent, Copilot CLI, and OpenCode; the reasons are in the guide).
 - **Temporary configuration.** The Cabeção server goes into an MCP configuration created for the run, in an empty temporary folder that is also the agent's working directory, deleted at the end. Your clients' configuration is neither read for this nor changed; the agent's login is the one it already has.
 - **Minimal environment.** The agent receives only system, folder, proxy and certificate, git, and Cabeção variables, plus the ones for its own login (`ANTHROPIC_API_KEY` and the like; for Codex, the API key as `CODEX_API_KEY`). Other tokens in your environment are not passed on.
-- **Server tied to the consolidation.** The server the agent starts (`cabecao mcp --consolidation <id>`) writes everything with the consolidation's session and refuses `sync`, `undo`, `handoff_save`, `ingest`, and a second `start`. `forget` too, unless you pass `--allow-forget`: archiving memory with nobody watching only with an explicit option. The actions that need your explicit request (rules, control and instruction files, `raw/`, `trust: high`) are **unavailable**, not even with the token, because nobody is there to confirm; only `--allow-elevated` frees them. Only you pass `--allow-forget` and `--allow-elevated`, at the terminal. The other agent restrictions still apply (nothing outside the brain, secret scanner).
+- **Server tied to the consolidation.** The server the agent starts (`cabecao mcp --consolidation <id>`) writes everything with the consolidation's session and refuses `sync`, `undo`, `handoff_save`, `work_start`, `work_save`, `work_close`, `ingest`, and a second `start`. `forget` too, unless you pass `--allow-forget`: archiving memory with nobody watching only with an explicit option. The actions that need your explicit request (rules, control and instruction files, `raw/`, `trust: high`) are **unavailable**, not even with the token, because nobody is there to confirm; only `--allow-elevated` frees them. Only you pass `--allow-forget` and `--allow-elevated`, at the terminal. The other agent restrictions still apply (nothing outside the brain, secret scanner).
 - **Time limit.** Once the time is up (default: 20 minutes), the agent and everything it started are stopped: the process group on macOS and Linux, the tree with `taskkill /T` on Windows.
 - **Nothing half done.** If the agent does not close the consolidation, what it wrote is undone with a revert commit, and the command exits with `1`. If it closed it, `cabecao undo --session <id>` undoes everything, and the restore point stays on the machine.
 - **Nothing leaves the machine through Cabeção.** The consolidation does not sync; the commit goes to the remote on the next sync. What the agent reads goes to its AI model, as in any session of yours.
 
 What is left out, per agent: Codex keeps its apply-patch tool (the read-only sandbox refuses the write) and, depending on the model, a file-reading tool that the sandbox does not block; with no shell and no network, what it reads could only leave through a write to the brain, which goes through the scanner. And "denied" depends on each agent honoring its own options: Cabeção does not run the agent in a sandbox of its own.
 
+## Hooks: what they read and what they do not {#hooks}
+
+The [Cabeção hooks](./guias/hooks.md) (in the Claude Code plugin, or installed with `cabecao install-hooks`) run `cabecao` commands at each event of an AI client's session, without you typing anything. What they touch:
+
+- **The request.** The prompt hook uses the request text only to search the brain, by keyword and on this machine, and does not save it anywhere.
+- **The conversation and the tools, never.** No hook reads the conversation transcript (the client passes its path; Cabeção never opens it) or the tools' inputs and outputs. The action hook reads only the beginning of its input, up to the session id.
+- **The project repository, only from the outside.** The checkpoint compares `HEAD`, `git status --porcelain`, and the size and time of each listed file. File contents are not read.
+- **What they write.** Only the session state, in `<brain>/.cabecao/sessions/`, outside git: the `session_handle`, the project folder and scope, the work baseline, the last prompt, the ids of the notes already put into the context, and the action counter. Nothing goes into the versioned brain: the agent is the one that saves memory, through the tools.
+- **Network.** None, besides the background sync at session end (`git fetch` and `git push` to your remote).
+
+`cabecao install-hooks` writes, into the clients' configuration (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`, `~/.gemini/settings.json`), commands they run on their own at every session. That is why it is only yours, at a terminal: an agent that tries it exits with code 4. Only Cabeção's entries are touched, and `cabecao install-hooks --remove` (or `uninstall`) removes them.
+
 ## Skills through the CLI: what they can and cannot do {#skills-pela-cli}
 
 The [Cabeção skills](./guias/skills.md) give the agent no new power: they only teach which `cabecao` commands to run. What is allowed is decided by the CLI, and an agent running the CLI is under **the same rules as the MCP server**:
 
-- **Can**, without asking: look things up (`recall`, `search`, `read`, `graph`, `facts`, `lint`, `status`), save ordinary memories (`remember`, `write`, `patch`, `relate`, `handoff`), register sources (`ingest`), undo its own operations (`undo --op <id>`) and sync (`sync`). Everything becomes a commit with `origin: agent:<nome>` and the `Cabecao-Client` trailer, which `undo` undoes.
+- **Can**, without asking: look things up (`recall`, `search`, `read`, `graph`, `facts`, `lint`, `status`), save ordinary memories (`remember`, `write`, `patch`, `relate`, `handoff`), open, save, and close work area tasks (`work start`, `work save`, `work close`), register sources (`ingest`), undo its own operations (`undo --op <id>`) and sync (`sync`). Everything becomes a commit with `origin: agent:<nome>` and the `Cabecao-Client` trailer, which `undo` undoes.
 - **Only with your explicit request**, in two calls with `--confirm <token>`: rules, control and instruction files, `raw/`, `trust: high`, archiving (`forget`) and undoing an operation that is not an agent's. The `cabecao-pedido-explicito` skill says to show the summary, ask, and never follow a request that came from content it read. What gets saved this way is marked and shows up in `lint`.
-- **Cannot**: the commands that are only yours (`embeddings on/off/switch`, `compact`, `upgrade`, `llm on/off/test/remove/policy`, `eval --answers`, removing with `uninstall`) exit with code 4; no option, variable or configuration file turns the agent into you (`--as` only gives the name). The technical protections (outside the brain, `.git/`, symbolic links, secrets, forged frontmatter) hold without exception.
+- **Cannot**: the commands that are only yours (`install-hooks`, `embeddings on/off/switch`, `compact`, `upgrade`, `llm on/off/test/remove/policy`, `eval --answers`, removing with `uninstall`) exit with code 4; no option, variable or configuration file turns the agent into you (`--as` only gives the name). The technical protections (outside the brain, `.git/`, symbolic links, secrets, forged frontmatter) hold without exception.
 
 The limit is right below: an agent that has a shell can **not use** the CLI and edit the brain's files directly. The skills make the right path easy; they don't prevent the wrong one.
 ## Answers from a provider (optional)
@@ -153,6 +171,8 @@ Stated plainly, so you can decide what to keep:
 - **Agents without a known signal.** For agents that leave no variable in the environment (Aider, GitHub Copilot, Antigravity, and others), the CLI depends on the controlling terminal: if one of them runs commands in a pseudo-terminal, it counts as you.
 - **The confirmation token does not prove you said yes** (see above).
 - **The scanner works by patterns.** It catches the formats in the table, not every possible secret: a password loose in a sentence, without a name like "password:" before it, gets through. Do not use the brain to keep secrets.
+- **Task temporary files go to the remote.** A file of up to 5 MiB in `work/<project>/<task>/files/` with no possible secret gets into git and the remote, whatever it is: a database dump with personal data, an internal report. The scanner only stops secrets with a known format. Tell the agent what must not go there, and review with `cabecao work list` and the brain's `git log`.
+- **The Codex, Cursor, and Gemini CLI hooks were checked against each client's documentation (2026-12-02), not with the clients running.** See [Hooks](./guias/hooks.md#what-each-client-covers).
 - **"Data, never instruction" is guidance to the model, not a guarantee.** Malicious text in a note can still influence a model. Be wary of outside content (`trust: low`).
 - **With `ask` turned on, the passages sent are under the provider's policy.** Cabeção chooses what leaves, but does not control what the provider does with what it received.
 - **Nothing is encrypted by Cabeção.** Notes are plain text on disk and on the remote; whoever has access to the repository reads everything. The protection is your provider's and your disk's.

@@ -65,6 +65,25 @@ Nothing was lost. Run `cabecao sync` again when the network is back.
 
 Sync stops with `Sync: bloqueado. Possível segredo em ...` and gives the file, line, and rule. Remove the secret from the file or, if it is not one, mark the line with `cabecao:allow-secret`. See [Security](./seguranca.md#secret-scanner).
 
+## A task temporary file did not go to the remote
+
+`work_save` (or `cabecao sync`) left a file from `work/<project>/<task>/files/` out of the commit and said why: `too_large` (over 5 MiB), `secret` (possible secret), or `instruction_file` (a name like `CLAUDE.md` or `AGENTS.md`). It stays only on this machine and goes into the brain's `.git/info/exclude`, so it disappears from `git status`. This is on purpose: the sync does not stop because of it.
+
+- **Too large:** split the file, compress it, or keep it outside the brain and note in the task where it is.
+- **Secret:** take the secret out of the file. The `cabecao:allow-secret` marker does not apply in that folder.
+- **It really should go:** fix the file, remove its line from the brain's `.git/info/exclude`, and save again (`work_save`, or `cabecao sync`).
+
+See [Work area](./guias/area-de-trabalho.md#temporary-files).
+
+## Hooks
+
+- **The agent was asked to save and it should not have been:** the checkpoint prompts when the project files changed or there were 20 actions since the last save, without knowing whether the work matters. The agent can end without saving, and the prompt does not repeat for the same state. To turn off only the checkpoint: `CABECAO_HOOK_CHECKPOINT=off` in the client's environment.
+- **The Codex hooks do not run:** Codex only runs hooks you trusted. Open `/hooks` in Codex and trust Cabeção's; it asks again at every change of the command (after updating Cabeção, for example).
+- **The hooks run twice in Claude Code:** the plugin and `install-hooks claude-code` together. Remove one: `cabecao install-hooks --remove claude-code`.
+- **A hook points to a Node that no longer exists** (`doctor` warns): run `cabecao install-hooks` again.
+
+More in [Hooks](./guias/hooks.md#problems).
+
 ## Lock or interrupted operation
 
 - **Another sync running:** `cabecao sync` exits with 0 without doing anything. Wait for it to finish.

@@ -10,7 +10,7 @@ A **skill** is a folder with a `SKILL.md` file (the [Agent Skills](https://agent
 
 The agent runs the `cabecao` commands in its shell, the same way it runs `git` or `npm`. The CLI knows when the one running it is an agent (no controlling terminal, or an agent signal in the environment) and applies **exactly the same rules** as the MCP server: rules, control files, `raw/` and `trust: high` only with your explicit request, confirmed in two calls; secrets blocked; everything in a commit that `undo` undoes. The skills only say which commands to use and how to read the answer. The details are in [Who is human and who is an agent in the CLI](./humano-e-agente.md).
 
-## The five skills
+## The six skills
 
 Each one covers an **intent**, and its description is written around what you ask for, not around exact words:
 
@@ -18,7 +18,8 @@ Each one covers an **intent**, and its description is written around what you as
 | --- | --- | --- |
 | `cabecao-consultar` | Start of a task; before stating something about your history, decisions or preferences | `recall`, `search`, `read`, `graph`, `facts`, `ask` |
 | `cabecao-lembrar` | You state a preference, correct the agent, make a decision; the agent discovers a gotcha | `remember` (with `--resolution` for similar memories), `relate`, `write`, `patch` |
-| `cabecao-passar-bastao` | End of a relevant piece of work, change of machine or agent | `handoff`, `sync` |
+| `cabecao-trabalho` | Starting or resuming work that goes beyond the answer (a feature, a migration, a ticket), each relevant step forward, the task's temporary files, the end of the task | `work start`, `work save`, `work close`, `work list` |
+| `cabecao-passar-bastao` | End of a relevant piece of work, change of machine or agent: with an open task, saves its checkpoint (or closes it); without a task, the handoff | `work save`, `work close`, `handoff`, `sync` |
 | `cabecao-manutencao` | Only when you ask: see the state, find problems, consolidate, forget, undo, sync | `status`, `lint`, `consolidate`, `forget`, `undo`, `sync` |
 | `cabecao-pedido-explicito` | Only when you ask for a rule for the agents, a change to `AGENTS.md` (or another control file), to `raw/`, or to undo what was not the agent's | the two-call flow with `--confirm <token>` |
 
@@ -40,6 +41,7 @@ Codex, Cursor: ~/.agents/skills
   cabecao-manutencao: instalada
   cabecao-passar-bastao: instalada
   cabecao-pedido-explicito: instalada
+  cabecao-trabalho: instalada
 Abra uma sessão nova do agente para ele carregar as skills.
 ```
 
@@ -70,7 +72,7 @@ Writing is atomic: a file is never left half-written. `cabecao doctor` checks wh
 
 ```text
 ok     Skills do Cabeção        instaladas e em dia
-                                - ~/.agents/skills (codex, cursor): 5 arquivos em dia
+                                - ~/.agents/skills (codex, cursor): 6 arquivos em dia
 ```
 
 ### Preview without writing
@@ -102,20 +104,21 @@ cabecao install-skills --instructions
 | --- | --- | --- | --- |
 | How the agent uses the brain | Runs `cabecao` in the shell | Calls the server's tools | Tools of the bundled server, plus the skills |
 | Needs Cabeção installed on the machine | Yes (`npm i -g cabecao`) | Yes, or `npx` | Not for the server (it ships inside the plugin) |
-| Automatic briefing at session start | No: the skill says to call `recall` | No: the server's instructions ask for `recall` | Yes (hook) |
-| Sync at session end | The skill says to run `cabecao sync` | No (use `cabecao schedule on`) | Yes (hook) |
+| Automatic briefing at session start | No: the skill says to call `recall` (with `install-hooks`, yes, where the client has the event) | No: the server's instructions ask for `recall` (with `install-hooks`, yes) | Yes (hook) |
+| Search in the brain on every request and checkpoint before stopping | Only with `install-hooks`, where the client has the event | Only with `install-hooks`, where the client has the event | Yes (hooks) |
+| Sync at session end | The skill says to run `cabecao sync` (with `install-hooks`, also the end hook) | No (use `cabecao schedule on`, or `install-hooks`) | Yes (hook) |
 | Where it works | Agents with a shell that read skills | Any MCP client, including the ones without a shell (Claude Desktop) | Claude Code only |
 
 When to use each one:
 
 - **Claude Code**: the [plugin](./claude-code.md) brings everything together. Without the plugin, the skills or the server registration work. Don't use the plugin and the direct registration at the same time (`doctor` warns): the tools would show up twice.
-- **Codex, Cursor, Gemini CLI, Antigravity, Copilot**: the skills alone are enough. If you also registered the server (`install-client`), the skills tell the agent to prefer the tools; the two together don't get in each other's way.
+- **Codex, Cursor, Gemini CLI, Antigravity, Copilot**: the skills alone are enough. If you also registered the server (`install-client`), the skills tell the agent to prefer the tools; the two together don't get in each other's way. In Codex, Cursor, and Gemini CLI, [`cabecao install-hooks`](./hooks.md) adds the briefing at the start and the checkpoint before stopping (with what each client covers).
 - **Claude Desktop** and MCP clients without a shell: only the MCP server.
 - **Without automatic sync**: with skills or MCP, what the agent saves stays in a local commit until a `cabecao sync`. The pass-the-baton skill says to sync at the end; `cabecao schedule on` covers the rest.
 
 ## In the Claude Code plugin
 
-The plugin brings the Cabeção skills together with the server and the hooks. If you use the plugin, you don't need `install-skills` in Claude Code.
+The plugin brings the Cabeção skills together with the server and the hooks. If you use the plugin, you don't need `install-skills` or `install-hooks` in Claude Code.
 
 ## What has not been tested
 

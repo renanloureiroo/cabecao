@@ -6,15 +6,16 @@ sidebar_position: 3
 
 `init` already registers the MCP server in every AI client it finds on this machine. Use `cabecao install-client` when you install a client later, when you want to see the configuration before writing it, or to remove the registration.
 
-There are three ways for an agent to use your brain, and they combine:
+There are three ways for an agent to use your brain, and they combine. The hooks add to them:
 
 | Way | For whom | How |
 | --- | --- | --- |
 | **MCP server** | Any MCP client, including the ones without a terminal (Claude Desktop) | `cabecao install-client` (this page) |
 | **Skills** | Agents with a shell that read skills: Claude Code, Codex, Cursor, VS Code, Antigravity, Gemini CLI | `cabecao install-skills` ([Use Cabeção with skills](../guias/skills.md)) |
-| **Plugin** | Claude Code only: bundled server, briefing at the start, sync at the end, and the skills | `/plugin install cabecao@cabecao` ([Claude Code plugin](../guias/claude-code.md)) |
+| **Plugin** | Claude Code only: bundled server, the hooks (briefing at the start, search on every request, checkpoint before stopping, sync at the end), and the skills | `/plugin install cabecao@cabecao` ([Claude Code plugin](../guias/claude-code.md)) |
+| **Hooks** | Codex, Cursor, Gemini CLI, and Claude Code without the plugin: the briefing, the search on every request, and the checkpoint, where the client has the event | `cabecao install-hooks` ([Hooks](../guias/hooks.md)) |
 
-The skills don't need the server: the agent runs `cabecao` in the shell, under the same rules. With the server also registered, the skills tell the agent to prefer the tools.
+The skills don't need the server: the agent runs `cabecao` in the shell, under the same rules. With the server also registered, the skills tell the agent to prefer the tools. The hooks prompt the agent (look things up at the start, save before stopping); it is still the agent that saves, through the tools or the CLI.
 
 ## Supported clients
 
@@ -58,7 +59,7 @@ If you had already registered `gemini`, nothing is lost: the entry stays where i
 ## Connect to Claude Code
 
 :::tip[Plugin or direct registration: one or the other]
-In Claude Code, the [Cabeção plugin](../guias/claude-code.md) does more than the registration below: it bundles the server, puts the brain's briefing at the start of every session, and syncs at the end. Use one or the other, not both: the tools would show up twice. `init` registers the server directly even with the plugin installed, and then warns you; `cabecao doctor` also warns and tells you how to remove the direct registration (`cabecao install-client --remove claude-code`).
+In Claude Code, the [Cabeção plugin](../guias/claude-code.md) does more than the registration below: it bundles the server, puts the brain's briefing at the start of every session, searches the brain on every request, asks the agent to save before stopping, and syncs at the end. Use one or the other, not both: the tools would show up twice. `init` registers the server directly even with the plugin installed, and then warns you; `cabecao doctor` also warns and tells you how to remove the direct registration (`cabecao install-client --remove claude-code`).
 :::
 
 ```bash
@@ -123,5 +124,15 @@ ok     Clientes MCP             2 clientes registrados
 ```
 
 It also flags, as a failure, a registration that points to a Node (or a Cabeção file) that no longer exists, for example after removing a Node version with nvm, fnm or Volta: run `cabecao install-client --all` again. And it warns when the Claude Code plugin and the direct registration are active together.
+
+## Hooks in the other clients
+
+Registering the server gives the agent the tools; the hooks make the client run Cabeção on its own at moments of the session. In Codex, Cursor, and Gemini CLI (and Claude Code without the plugin):
+
+```bash
+cabecao install-hooks
+```
+
+Each client covers a part (Cursor, for example, has no search on every request), and Codex only runs the hooks after you trust them with `/hooks`. What each one covers, what the hooks read, and how to remove them are in [Hooks](../guias/hooks.md).
 
 All the options are in the [CLI reference](../referencia/cli.md#cabecao-install-client).

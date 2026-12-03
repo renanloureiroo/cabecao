@@ -334,6 +334,7 @@ Health report by rules, without an LLM and read-only. Each finding has `rule`, `
 | `broken_link` | warning | Links to notes that do not exist (outside `raw/`) |
 | `expired_note` | info | Notes expired by `valid_until` or `expires_at` that nobody superseded |
 | `unconfirmed_memory` | info | Preferences, gotchas, and procedures without `confirmed` and not updated for 180 days or more |
+| `stale_task` | warning | Open work area tasks with no update for more than 30 days (suggests closing with `work_close`) |
 | `unlinked_mention` | info | Another note's name mentioned without a `[[link]]` (outside `raw/`) |
 | `orphan_note` | info | Notes with no incoming or outgoing link |
 | `agent_approved` | info | What an agent wrote or changed with the user's confirmation (`approved_by: user` in the note or the `Cabecao-Approved` trailer in the commit), for you to review |

@@ -4,7 +4,9 @@ description: What to ask the agent, what it saves and how that shows up in the n
 sidebar_position: 4
 ---
 
-With the server registered, you do not need to call any tool by hand. When the agent connects, the Cabeção MCP server gives it short instructions: call `recall` at the start of the task, search before claiming anything about your history, save what is durable and leave a handoff at the end. The brain's `AGENTS.md` says the same for anyone reading the files directly.
+With the server registered, you do not need to call any tool by hand. When the agent connects, the Cabeção MCP server gives it short instructions: call `recall` at the start of the task, search before claiming anything about your history, keep the work that continues in the [work area](../guias/area-de-trabalho.md), save what is durable and leave a handoff at the end. The brain's `AGENTS.md` says the same for anyone reading the files directly.
+
+In Claude Code with the [plugin](../guias/claude-code.md), and in the clients where you ran [`cabecao install-hooks`](../guias/hooks.md), the hooks reinforce this: the briefing arrives on its own at session start and, if the agent is about to stop with unsaved work, it is reminded to save.
 
 ## An example session
 
@@ -21,6 +23,7 @@ An agent that follows the instructions makes the calls below. How many and which
      "session_handle": "01M79DRQR6B9HR9GVZZZQ2JBHJ",
      "task": "revisar o PR do serviço de pagamentos",
      "rules": [],
+     "work": [],
      "handoff": null,
      "preferences": [],
      "gotchas": [],
@@ -96,7 +99,7 @@ On another machine (after a `cabecao sync` on the first one), the same request b
 }
 ```
 
-(Each item also includes `id`, `type`, `scope`, `validity`, `trust`, `origin`, `edited_by`, `sources` and `content_kind`, and the response also includes `session_handle`, `rules`, `memories` and other fields; they were removed here to save space.)
+(Each item also includes `id`, `type`, `scope`, `validity`, `trust`, `origin`, `edited_by`, `sources` and `content_kind`, and the response also includes `session_handle`, `rules`, `work`, `memories` and other fields; they were removed here to save space.)
 
 ## Check from the terminal
 
@@ -133,7 +136,8 @@ Did not like something? `cabecao undo --session 01M79DRQR6B9HR9GVZZZQ2JBHJ` reve
 - "Remember that I prefer X." becomes a `preference`.
 - "Note that this breaks when Y." becomes a `gotcha`.
 - "Record that we decided Z, because W." becomes a `decision`.
-- "Before you stop, leave a handoff." becomes a `handoff`, which the next `recall` brings first.
+- "Open a task for this migration." becomes a task in the work area (`work_start`), which the agent updates with `work_save` and the next session picks up.
+- "Before you stop, leave a handoff." becomes a `handoff`, which the next `recall` brings.
 - "What did I decide about queues in March?" makes the agent search with `as_of`.
 
 What is and is not worth saving is covered in [What to remember](../guias/o-que-lembrar.md).
