@@ -12,6 +12,7 @@
 // - Cursor: `~/.cursor/hooks.json`, `{"version":1,"hooks":{"<evento>":[{"command":...,"timeout":...}]}}` (sem o nível
 //   do `matcher`), prazo em segundos; no Windows o Cursor roda o comando pelo PowerShell.
 import { posix, win32 } from 'node:path';
+import { CliError } from '../errors.ts';
 import { HOOK_CLIENTS } from '../hook/clients/index.ts';
 import type { HookClient, HookEvent } from '../hook/clients/types.ts';
 import { HOOK_EVENTS } from '../hook/clients/types.ts';
@@ -174,15 +175,69 @@ export function hookArgs(target: HookTarget, event: HookEvent, brain: string): s
 }
 
 const SAFE_ARG = /^[A-Za-z0-9_\-./:=@+,]+$/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: é justamente o que a citação recusa
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
 
-/** O comando numa linha, com as aspas do shell do cliente. */
-export function shellCommand(argv: readonly string[], style: Exclude<ShellStyle, 'exec'>): string {
-  if (style === 'posix') {
-    return argv.map((arg) => (SAFE_ARG.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`)).join(' ');
+/** Um argumento (o caminho do Node, do Cabeção ou do cérebro) que não dá para escrever com segurança no shell do cliente. */
+export class UnquotableArgError extends CliError {
+  constructor(arg: string, style: Exclude<ShellStyle, 'exec'>, why: string) {
+    const shell = style === 'posix' ? 'sh' : style === 'cmd' ? 'cmd.exe' : 'PowerShell';
+    super(
+      `o caminho ${JSON.stringify(arg)} não pode ser escrito com segurança no comando que o cliente roda pelo ${shell} (${why}); nada foi gravado para este cliente`,
+      {
+        code: 'unsafe_hook_path',
+        hint: 'Mova o cérebro (ou a instalação do Cabeção) para uma pasta sem esse caractere e rode "cabecao install-hooks" de novo, ou use --print e escreva o hook à mão.',
+      },
+    );
   }
-  const quoted = argv.map((arg) => (SAFE_ARG.test(arg) ? arg : `"${arg.replaceAll('"', '\\"')}"`));
+}
+
+/** sh: aspas simples, dentro das quais nada expande; a própria aspa simples sai e entra (`'\''`). */
+function quotePosix(arg: string): string {
+  if (CONTROL_CHAR.test(arg)) throw new UnquotableArgError(arg, 'posix', 'tem caractere de controle');
+  return SAFE_ARG.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * PowerShell: sempre aspas simples, dentro das quais nada expande (`$var`, `$(...)`, a crase). A aspa simples se
+ * escreve dobrada, e também as tipográficas (‘ ’ ‚ ‛), que o PowerShell aceita como aspa simples. Recusa o que o
+ * PowerShell 5.1 estraga ao repassar o argumento ao programa: aspas duplas e a barra invertida no fim (ele põe o
+ * argumento com espaço entre aspas duplas sem escapar a barra, que então escapa a aspa).
+ */
+function quotePowerShell(arg: string): string {
+  if (CONTROL_CHAR.test(arg)) throw new UnquotableArgError(arg, 'powershell', 'tem caractere de controle');
+  if (/["“”„]/.test(arg)) throw new UnquotableArgError(arg, 'powershell', 'tem aspas duplas');
+  if (arg.endsWith('\\')) throw new UnquotableArgError(arg, 'powershell', 'termina com barra invertida');
+  return `'${arg.replace(/['‘’‚‛]/g, '$&$&')}'`;
+}
+
+/**
+ * cmd.exe: aspas duplas protegem `&`, `|`, `<`, `>`, `^`, `(` e `)`, mas NÃO a expansão de variável: `%VAR%` (e
+ * `!VAR!`, com a expansão atrasada ligada no registro) expande mesmo entre aspas, e não há escape para isso dentro
+ * delas. Por isso um argumento com `%`, `!` ou aspas duplas é recusado. As barras invertidas antes da aspa que fecha
+ * vão dobradas, para o programa (que lê a linha pelas regras do C do Windows) não as tomar como escape da aspa.
+ */
+function quoteCmd(arg: string): string {
+  if (CONTROL_CHAR.test(arg)) throw new UnquotableArgError(arg, 'cmd', 'tem caractere de controle');
+  const bad = /[%!"]/.exec(arg);
+  if (bad !== null)
+    throw new UnquotableArgError(arg, 'cmd', `tem "${bad[0]}", que o cmd.exe expande ou não sabe citar`);
+  if (SAFE_ARG.test(arg)) return arg;
+  return `"${arg.replace(/(\\+)$/, '$1$1')}"`;
+}
+
+/**
+ * O comando numa linha, com as aspas do shell do cliente. A linha termina de modo que QUALQUER falha do comando vire
+ * saída 0 (`|| exit 0`; no PowerShell, `; exit 0`): o Cabeção sempre sai com 0 num hook, mas um programa que não roda
+ * (o Node removido) ou uma versão antiga da CLI, sem o comando `hook` ou sem o `--client`, sai com outro código, e um
+ * hook que falha pode bloquear o pedido ou a parada do agente. A saída de uma execução boa passa como está. Lança
+ * `UnquotableArgError` quando um argumento não pode ser escrito com segurança naquele shell.
+ */
+export function shellCommand(argv: readonly string[], style: Exclude<ShellStyle, 'exec'>): string {
+  if (style === 'posix') return `${argv.map(quotePosix).join(' ')} || exit 0`;
+  if (style === 'cmd') return `${argv.map(quoteCmd).join(' ')} || exit /b 0`;
   // no PowerShell, um programa entre aspas no começo da linha só roda com o operador de chamada
-  return style === 'powershell' ? `& ${quoted.join(' ')}` : quoted.join(' ');
+  return `& ${argv.map(quotePowerShell).join(' ')}; exit 0`;
 }
 
 /**

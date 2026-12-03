@@ -106,7 +106,7 @@ export async function promptHook(
  */
 export async function stopHook(
   ctx: CommandContext,
-  _client: HookClient,
+  client: HookClient,
   input: HookEventInput,
   deps: HookDeps,
 ): Promise<HookOutcome> {
@@ -136,8 +136,13 @@ export async function stopHook(
   const baseline = adopted ? { ...state.baseline, fingerprint: current.fingerprint } : state.baseline;
   const reference = state.nagged ?? baseline;
   const referencePrint = reference.fingerprint ?? baseline.fingerprint;
+  // num cliente que conta as ações (tem o evento `tool`: Claude Code e Codex), a mudança nos arquivos do projeto só
+  // conta como trabalho do agente se houve pelo menos uma ação desde a referência: um log ou um build que muda
+  // sozinho não pode cobrar uma gravação a cada turno. Nos que não contam (Cursor, Gemini CLI), fica como estava.
+  const countsActions = client.events.tool !== undefined;
+  const acted = !countsActions || current.actions - reference.actions >= 1;
   const filesChanged =
-    current.fingerprint !== null && referencePrint !== null && current.fingerprint !== referencePrint;
+    acted && current.fingerprint !== null && referencePrint !== null && current.fingerprint !== referencePrint;
   const manyActions = current.actions - reference.actions >= CHECKPOINT_ACTIONS;
   if (!filesChanged && !manyActions) {
     if (adopted) await write({ baseline });

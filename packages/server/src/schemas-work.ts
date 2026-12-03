@@ -65,8 +65,9 @@ const workFile = z.object({ path: z.string(), name: z.string(), bytes: z.number(
 
 const workFileSkipped = z.object({
   path: z.string(),
-  reason: z.enum(['too_large', 'secret', 'instruction_file', 'unreadable']),
+  reason: z.enum(['too_large', 'secret', 'instruction_file', 'binary', 'invalid_name', 'ignored', 'unreadable']),
   detail: z.string(),
+  on_disk: z.boolean(),
 });
 
 // ---------------------------------------------------------------------------------------------------------------

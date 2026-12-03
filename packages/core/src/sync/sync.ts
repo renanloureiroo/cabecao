@@ -34,7 +34,6 @@ import {
   readBrainConfig,
   SUPPORTED_SCHEMA_VERSION,
   VaultError,
-  WORK_FILE_MAX_BYTES,
   writeIndexMd,
 } from '../vault/index.ts';
 import { CatalogCache, isCatalogNote, type NoteMeta, noteMetaFromText, renderCatalog } from './catalog.ts';
@@ -65,6 +64,7 @@ import type {
   SyncResult,
   SyncStep,
 } from './types.ts';
+import { guardWorkFile } from './work-guard.ts';
 
 const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_LOCK_TIMEOUT_MS = 250;
@@ -75,6 +75,15 @@ const LOCAL_TIMEOUT_MS = 60_000;
 const WORKTREE_LOCK_TIMEOUT_MS = 30_000;
 /** Operações do git que outro cliente deixou pela metade. */
 const IN_PROGRESS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
+
+/** Por que um arquivo temporário de tarefa ficou fora do git, na mensagem do sync. */
+const EXCLUDED_TEXT: Readonly<Record<SyncExcluded['reason'], string>> = {
+  too_large: 'grande demais',
+  secret: 'possível segredo',
+  instruction_file: 'nome de arquivo de instrução de cliente de IA',
+  binary: 'binário que não é mídia',
+  invalid_name: 'caractere de controle no nome',
+};
 
 /** Encerra o sync com um resultado já preenchido (bloqueio, remoto fora do ar...). */
 class Stop extends Error {}
@@ -182,12 +191,14 @@ async function collectPending(ctx: SyncContext, notes: string[]): Promise<Pendin
 }
 
 /**
- * A guarda dos arquivos temporários das tarefas (`work/<p>/<t>/files/...`): um arquivo NÃO rastreado ali, acima de
- * `WORK_FILE_MAX_BYTES` ou com possível segredo, nunca bloqueia o sync nem é commitado. Ele vai para o
- * `.git/info/exclude` desta máquina (deixa de aparecer no `git status`) e o sync avisa. O marcador
- * `cabecao:allow-secret` não vale ali: quem grava nessa pasta é agente. Fora dela nada muda, e um arquivo que já está
- * no git e passa a ter segredo segue a regra de sempre (bloqueia). Não conseguir ler o arquivo também segue a regra de
- * sempre (bloqueia), porque não se sabe o que iria para o remoto.
+ * A guarda dos arquivos temporários das tarefas (`work/<p>/<t>/files/...`): um arquivo NÃO rastreado ali que não passa
+ * na mesma guarda do `work_save` (`guardWorkFile`: nome com caractere de controle, nome de arquivo de instrução de
+ * cliente de IA, acima de `WORK_FILE_MAX_BYTES`, binário que não é mídia, possível segredo) nunca bloqueia o sync nem é
+ * commitado. Ele vai para o bloco do Cabeção no `.git/info/exclude` desta máquina (deixa de aparecer no `git status`,
+ * sob a trava das escritas) e o sync avisa. O marcador `cabecao:allow-secret` não vale ali: quem grava nessa pasta é
+ * agente. Fora dela nada muda, e um arquivo que já está no git e passa a ter segredo segue a regra de sempre
+ * (bloqueia). Não conseguir ler o arquivo também segue a regra de sempre (bloqueia), porque não se sabe o que iria para
+ * o remoto.
  */
 async function guardWorkFiles(
   ctx: SyncContext,
@@ -202,39 +213,25 @@ async function guardWorkFiles(
     }
     const absolute = join(ctx.root, ...file.path.split('/'));
     const size = file.data?.length ?? (await lstat(absolute).catch(() => null))?.size ?? 0;
-    if (size > WORK_FILE_MAX_BYTES) {
-      excluded.push({
-        path: file.path,
-        reason: 'too_large',
-        detail: `${size} bytes; o limite é ${WORK_FILE_MAX_BYTES} por arquivo`,
-      });
-      continue;
-    }
-    const scanned =
-      file.data !== null
-        ? { hits: scanFile(file.path, file.data, 'pending', { honorAllowMarker: false }) }
-        : await scanWorktreeFile(absolute, file.path, 'pending', { honorAllowMarker: false });
-    if ('unscannable' in scanned) {
+    const problem = await guardWorkFile(file.path, absolute, file.data, size);
+    if (problem === null || problem.reason === 'unreadable') {
       kept.push(file);
       continue;
     }
-    if (scanned.hits.length > 0) {
-      const hit = scanned.hits[0];
-      excluded.push({
-        path: file.path,
-        reason: 'secret',
-        detail: `possível segredo (linha ${hit?.line}: regra ${hit?.rule})${scanned.hits.length > 1 ? ` e mais ${scanned.hits.length - 1}` : ''}`,
-      });
-      continue;
-    }
-    kept.push(file);
+    excluded.push({ path: file.path, reason: problem.reason, detail: problem.detail });
   }
-  if (excluded.length > 0)
-    await excludeLocally(
-      ctx.root,
-      excluded.map((item) => item.path),
-      { timeoutMs: ctx.timeoutMs },
+  if (excluded.length > 0) {
+    await withLock(
+      ctx.layout.worktreeLock,
+      () =>
+        excludeLocally(
+          ctx.root,
+          excluded.map((item) => item.path),
+          { timeoutMs: ctx.timeoutMs },
+        ),
+      { timeoutMs: WORKTREE_LOCK_TIMEOUT_MS },
     );
+  }
   return { kept, excluded };
 }
 
@@ -654,7 +651,7 @@ export async function syncBrain(root: string, options: SyncOptions = {}): Promis
     if (excluded.length > 0) {
       const listed = excluded
         .slice(0, 5)
-        .map((item) => `${item.path} (${item.reason === 'too_large' ? 'grande demais' : 'possível segredo'})`)
+        .map((item) => `${JSON.stringify(item.path).slice(1, -1)} (${EXCLUDED_TEXT[item.reason]})`)
         .join('; ');
       result.message =
         `${result.message} ${excluded.length === 1 ? 'Um arquivo temporário de tarefa ficou' : `${excluded.length} arquivos temporários de tarefa ficaram`} fora do git, só nesta máquina (foram para o .git/info/exclude): ${listed}${excluded.length > 5 ? `; e mais ${excluded.length - 5}` : ''}.`.trim();

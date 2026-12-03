@@ -659,7 +659,7 @@ describe('work_close, work_list e work_prune', { timeout: TEST_TIMEOUT_MS }, () 
     await brain.workSave({ session_handle: session, state: 'x' });
     await brain.workClose({ session_handle: session });
     const commits = await commitCount(dir);
-    expect(await brain.workPrune()).toEqual({ op: null, commit: null, pruned: [] });
+    expect(await brain.workPrune()).toEqual({ op: null, commit: null, pruned: [], orphans: [], skipped: [] });
     expect(await commitCount(dir)).toBe(commits);
 
     const later = await openTest(dir, { now: () => daysAfter(30) });

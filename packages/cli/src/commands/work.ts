@@ -119,14 +119,23 @@ const SKIP_TEXT: Readonly<Record<WorkFileSkipped['reason'], string>> = {
   too_large: 'grande demais',
   secret: 'possível segredo',
   instruction_file: 'nome de arquivo de instrução de cliente de IA',
+  binary: 'binário que não é mídia',
+  invalid_name: 'caractere de controle no nome',
+  ignored: 'ignorado por uma regra do git do usuário',
   unreadable: 'não deu para ler',
 };
+
+/** O caminho numa linha só: um caractere de controle no nome aparece escapado (`\n`), nunca como quebra de linha. */
+const printable = (path: string): string => JSON.stringify(path).slice(1, -1);
 
 function skippedLines(skipped: readonly WorkFileSkipped[]): string[] {
   if (skipped.length === 0) return [];
   return [
-    'Fora do commit (ficam só no disco desta máquina):',
-    ...skipped.map((item) => `  ${item.path}: ${SKIP_TEXT[item.reason]} (${item.detail})`),
+    'Fora do commit:',
+    ...skipped.map(
+      (item) =>
+        `  ${printable(item.path)}: ${SKIP_TEXT[item.reason]} (${item.detail}) · ${item.on_disk ? 'só no disco desta máquina' : 'não gravado; ficou a versão anterior'}`,
+    ),
   ];
 }
 
@@ -217,11 +226,24 @@ export function workListText(output: WorkListOutput, closed: boolean): string {
 }
 
 export function workPruneText(output: WorkPruneOutput): string {
-  if (output.pruned.length === 0) return 'Nada a apagar: nenhuma tarefa fechada com arquivos vencidos.';
-  return [
-    `Arquivos de ${plural(output.pruned.length, 'tarefa fechada apagados', 'tarefas fechadas apagados')} da árvore (continuam no histórico do git; commit ${short(output.commit)}, operação ${output.op ?? '-'}):`,
-    ...output.pruned.map((item) => `  ${item.path} (${plural(item.files, 'arquivo', 'arquivos')} no git)`),
-  ].join('\n');
+  const lines: string[] = [];
+  if (output.pruned.length === 0) lines.push('Nada a apagar: nenhuma tarefa fechada com arquivos vencidos.');
+  else {
+    lines.push(
+      `Arquivos de ${plural(output.pruned.length, 'tarefa fechada apagados', 'tarefas fechadas apagados')} da árvore (continuam no histórico do git; commit ${short(output.commit)}, operação ${output.op ?? '-'}):`,
+      ...output.pruned.map((item) => `  ${item.path} (${plural(item.files, 'arquivo', 'arquivos')} no git)`),
+    );
+  }
+  if (output.orphans.length > 0) {
+    lines.push(
+      'Pastas files/ sem tarefa no arquivo morto (sobra de um undo de work_close), apagadas do disco:',
+      ...output.orphans.map((path) => `  ${path}`),
+    );
+  }
+  if (output.skipped.length > 0) {
+    lines.push('Puladas (as outras foram limpas):', ...output.skipped.map((item) => `  ${item.path}: ${item.reason}`));
+  }
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------------------------------------------------------

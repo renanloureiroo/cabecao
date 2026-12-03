@@ -182,6 +182,8 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     // nada mudou desde o início: para normalmente
     expect(await stop('s1')).toEqual({});
     repo.status = ' M src/consumidor.ts\n';
+    // o Claude Code conta as ações: a mudança nos arquivos só conta com uma ação do agente desde a referência
+    await actions('s1', 1);
     const blocked = await stop('s1');
     expect(Object.keys(blocked)).toEqual(['decision', 'reason']);
     expect(blocked.decision).toBe('block');
@@ -200,6 +202,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(await stop('s1')).toEqual({});
     // mudou de novo (um commit): cobra outra vez
     repo.head = 'b'.repeat(40);
+    await actions('s1', 1);
     expect((await stop('s1')).decision).toBe('block');
   });
 
@@ -207,17 +210,20 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     const handle = await start('s1');
     await writeFile(join(project, 'a.ts'), 'um\n');
     repo.status = ' M a.ts\0';
+    await actions('s1', 1);
     expect((await stop('s1')).decision).toBe('block');
     await workSave(handle);
     expect(await stop('s1')).toEqual({});
     // o status continua igual (" M a.ts"), mas o arquivo mudou
     await writeFile(join(project, 'a.ts'), 'um\ndois\n');
+    await actions('s1', 1);
     expect((await stop('s1')).decision).toBe('block');
   });
 
   it('nunca cobra com stop_hook_active, e CABECAO_HOOK_CHECKPOINT=off desliga', async () => {
     await start('s1');
     repo.status = '?? novo.txt\n';
+    await actions('s1', 1);
     expect(await stop('s1', {}, true)).toEqual({});
     expect(await stop('s1', { env: { ...m.env, CABECAO_HOOK_CHECKPOINT: 'off' } })).toEqual({});
     // continua devendo: sem o desligamento, cobra
@@ -227,6 +233,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
   it('a linha de base anda depois de um work_save; a tarefa ativa aparece na cobrança seguinte', async () => {
     const handle = await start('s1');
     repo.status = ' M a.ts\n';
+    await actions('s1', 1);
     expect((await stop('s1')).decision).toBe('block');
     await workSave(handle);
     // gravou depois da linha de base: para normalmente, e o estado de agora vira a linha de base
@@ -236,9 +243,25 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(state?.baseline?.at).toBeDefined();
     // trabalho novo depois da gravação: cobra, agora com a tarefa
     repo.status = ' M a.ts\n M b.ts\n';
+    await actions('s1', 1);
     const reason = String((await stop('s1')).reason);
     expect(reason).toContain('`work_save` na tarefa "atlas/migrar-o-rastreio"');
     expect(reason).not.toContain('`work_start`');
+  });
+
+  it('um log ou build que muda sozinho não cobra sem ação do agente, no cliente que conta as ações', async () => {
+    await start('s1');
+    // o arquivo muda a cada turno, sem nenhuma ação do agente: nada a cobrar
+    for (let turn = 1; turn <= 3; turn++) {
+      repo.status = `?? build.log\n M saida-${turn}.txt\n`;
+      expect(await stop('s1')).toEqual({});
+    }
+    // uma ação do agente: a mudança passa a contar
+    await actions('s1', 1);
+    expect((await stop('s1')).decision).toBe('block');
+    // depois da cobrança, só o log mudando de novo não cobra outra vez
+    repo.status = '?? build.log\n M saida-9.txt\n';
+    expect(await stop('s1')).toEqual({});
   });
 
   it(`cobra depois de ${CHECKPOINT_ACTIONS} ações mesmo sem mudança nos arquivos`, async () => {
@@ -275,6 +298,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(await stop('s1')).toEqual({});
     expect((await readSession(brain, 's1'))?.baseline?.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     repo.status = ' M a.ts\n M b.ts\n';
+    await actions('s1', 1);
     expect((await stop('s1')).decision).toBe('block');
   });
 });
@@ -324,6 +348,7 @@ describe('hook stop: gravação feita com outro session_handle', { timeout: TEST
     await saveTask(other, 'project:outro', 'Coisa de outro projeto');
     const handoff = await m.cabecao(['handoff', '--session', other, '--done', 'algo', '--brain', brain]);
     expect(handoff.code, handoff.stderr).toBe(0);
+    await actions('s1', 1);
     expect((await stop('s1')).decision).toBe('block');
   });
 });
@@ -508,6 +533,7 @@ describe('o estado da sessão no início de sessão (recall --hook)', { timeout:
     // a parada vê a gravação e a linha de base anda; depois, trabalho novo, ainda não gravado
     expect(await stop('s1')).toEqual({});
     repo.status = ' M a.ts\n';
+    await actions('s1', 1);
     for (const source of ['resume', 'compact']) {
       const result = await m.cabecao(['recall', '--hook', '--brain', brain], {
         exec: fakeGit,

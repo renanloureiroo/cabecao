@@ -37,7 +37,8 @@ import {
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repo = fileURLToPath(new URL('..', import.meta.url));
+// `CABECAO_PLUGIN_REPO` só para os testes deste script, que rodam numa cópia temporária com a mesma estrutura
+const repo = process.env.CABECAO_PLUGIN_REPO || fileURLToPath(new URL('..', import.meta.url));
 const dist = join(repo, 'packages', 'cli', 'dist');
 const plugin = join(repo, 'integrations', 'claude-code');
 const server = join(plugin, 'server');
@@ -128,15 +129,61 @@ if (!VERSION_LINE.test(mcpbText)) {
 const nextMcpb = mcpbText.replace(VERSION_LINE, `  "version": ${JSON.stringify(version)},`);
 const nextBuild = `${JSON.stringify(build, null, 2)}\n`;
 
+/**
+ * Os arquivos do plugin que vieram da fonte e saíram dela: os que o `build.json` anterior lista em `plugin` e os que
+ * estão, no plugin, numa pasta da fonte (como `hooks/`) sem estar mais na fonte. Na raiz do plugin só conta o que o
+ * `build.json` anterior lista: lá também moram arquivos que não vêm da fonte (`.mcp.json`).
+ */
+function leftovers() {
+  const previous = existsSync(join(server, 'build.json'))
+    ? Object.keys(JSON.parse(readFileSync(join(server, 'build.json'), 'utf8')).plugin ?? {})
+    : [];
+  const managed = new Set(previous);
+  const dirs = new Set(
+    [...Object.keys(pluginContents), ...previous].filter((rel) => rel.includes('/')).map((rel) => dirname(rel)),
+  );
+  for (const dir of dirs) {
+    const walk = (rel) => {
+      const absolute = join(plugin, ...rel.split('/'));
+      if (!existsSync(absolute) || !statSync(absolute).isDirectory()) return;
+      for (const entry of readdirSync(absolute)) {
+        const child = `${rel}/${entry}`;
+        if (statSync(join(absolute, entry)).isDirectory()) walk(child);
+        else managed.add(child);
+      }
+    };
+    walk(dir);
+  }
+  return [...managed]
+    .filter((rel) => pluginContents[rel] === undefined && existsSync(join(plugin, ...rel.split('/'))))
+    .sort();
+}
+const extra = leftovers();
+
 if (check) {
   const current = existsSync(join(server, 'build.json')) ? readFileSync(join(server, 'build.json'), 'utf8') : '';
   const sourceStale = Object.entries(pluginContents).some(([rel, content]) => {
     const target = join(plugin, ...rel.split('/'));
     return !existsSync(target) || sha256(target) !== sha256Of(content);
   });
-  const stale = current !== nextBuild || manifestText !== nextManifest || mcpbText !== nextMcpb || sourceStale;
-  console.log(stale ? 'o plugin está defasado: rode "pnpm build:plugin"' : 'o plugin corresponde ao dist atual');
+  const stale =
+    current !== nextBuild || manifestText !== nextManifest || mcpbText !== nextMcpb || sourceStale || extra.length > 0;
+  console.log(
+    stale
+      ? `o plugin está defasado: rode "pnpm build:plugin"${extra.length > 0 ? ` (arquivos que saíram da fonte: ${extra.join(', ')})` : ''}`
+      : 'o plugin corresponde ao dist atual',
+  );
   process.exit(stale ? 1 : 0);
+}
+
+// o que saiu da fonte sai do plugin (e a pasta que ficou vazia por isso também)
+for (const rel of extra) {
+  rmSync(join(plugin, ...rel.split('/')), { force: true });
+  for (let dir = dirname(rel); dir !== '.' && dir !== ''; dir = dirname(dir)) {
+    const absolute = join(plugin, ...dir.split('/'));
+    if (existsSync(absolute) && readdirSync(absolute).length === 0) rmSync(absolute, { recursive: true });
+    else break;
+  }
 }
 
 mkdirSync(server, { recursive: true });
@@ -158,5 +205,5 @@ for (const [rel, content] of Object.entries(pluginContents)) {
 writeFileSync(join(server, 'build.json'), nextBuild);
 writeFileSync(mcpbManifestPath, nextMcpb);
 console.log(
-  `plugin do Claude Code: ${files.length} arquivos do bundle ${version} em ${server}, ${Object.keys(skills).length} arquivos de skills em ${skillsTarget} e ${Object.keys(pluginContents).length} da fonte do plugin (${Object.keys(pluginContents).join(', ')})`,
+  `plugin do Claude Code: ${files.length} arquivos do bundle ${version} em ${server}, ${Object.keys(skills).length} arquivos de skills em ${skillsTarget} e ${Object.keys(pluginContents).length} da fonte do plugin (${Object.keys(pluginContents).join(', ')})${extra.length > 0 ? `; saíram do plugin, por terem saído da fonte: ${extra.join(', ')}` : ''}`,
 );

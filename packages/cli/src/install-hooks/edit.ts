@@ -3,10 +3,14 @@
 // gravação atômica e a recusa de arquivo somente leitura do `install-client` (`editFile`). Rodar duas vezes não
 // duplica nada.
 //
-// Uma entrada é do Cabeção quando o comando dela roda `cabecao ... hook <evento> --client <id>` (o Node e o arquivo do
-// bin do Cabeção, ou o `npx -y cabecao@<versão>`). É por isso que a remoção e a atualização acham só as nossas: o
-// arquivo não guarda marca nenhuma além do próprio comando. No formato com `matcher` (Claude Code, Codex, Gemini CLI),
-// o grupo inteiro é nosso só quando todos os comandos dele são nossos.
+// Uma entrada é do Cabeção quando o programa que o comando dela lança é o Cabeção, seguido de `hook <evento>` e de um
+// `--client` válido (`install-hooks/command.ts`): é por isso que a remoção e a atualização acham só as nossas, e nunca
+// um hook do usuário que só tem "cabecao" no nome. No formato com `matcher` (Claude Code, Codex, Gemini CLI), o grupo
+// inteiro é nosso só quando todos os comandos dele são nossos.
+//
+// Na instalação, só as entradas nossas do MESMO cérebro (`--brain` igual, ou as sem `--brain` quando a nova também não
+// tem) são trocadas; as de outro cérebro ficam. Na remoção (`install-hooks --remove` e `uninstall`), saem todas as
+// nossas, de qualquer cérebro.
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
@@ -28,6 +32,8 @@ import {
   setEntry,
   toValue,
 } from '../install-client/jsonc.ts';
+import type { HookCommandInfo } from './command.ts';
+import { handlerCommand, hookCommandOf, sameBrain, shellWords } from './command.ts';
 import type { HookTarget } from './targets.ts';
 
 /** O que aconteceu com os hooks num arquivo. */
@@ -40,31 +46,50 @@ export interface HookFileChange {
   readonly backup?: string;
 }
 
-const HOOK_COMMAND = /(?:^|\s|["'])hook\s+(?:start|prompt|stop|tool|compact|subagent|end)(?=\s|["']|$)/;
-
-/** O texto do comando de um handler: `command` e, na forma sem shell, os `args`. */
-function commandText(handler: unknown): string | null {
-  if (!isPlainObject(handler) || typeof handler.command !== 'string') return null;
-  const args = Array.isArray(handler.args) ? handler.args.filter((arg) => typeof arg === 'string') : [];
-  return [handler.command, ...args].join(' ');
+/** O comando (uma linha de shell) é um hook do Cabeção. */
+export function isCabecaoHookCommand(text: string): boolean {
+  return hookCommandOf(shellWords(text)) !== null;
 }
 
-/** O comando é um hook do Cabeção. */
-export function isCabecaoHookCommand(text: string): boolean {
-  return /cabecao/i.test(text) && HOOK_COMMAND.test(text) && /--client\s+["']?[a-z-]+/.test(text);
+/** Os handlers de uma entrada: o grupo com `hooks`, ou o próprio handler no formato do Cursor. */
+function handlersOf(target: HookTarget, entry: unknown): unknown[] {
+  if (target.layout === 'flat') return [entry];
+  if (!isPlainObject(entry) || !Array.isArray(entry.hooks)) return [];
+  return entry.hooks as unknown[];
+}
+
+/** Os comandos do Cabeção de uma entrada, ou `null` quando ela não é (inteira) do Cabeção. */
+function entryCommands(target: HookTarget, entry: unknown): HookCommandInfo[] | null {
+  const handlers = handlersOf(target, entry);
+  if (handlers.length === 0) return null;
+  const infos = handlers.map(handlerCommand);
+  return infos.every((info): info is HookCommandInfo => info !== null) ? infos : null;
 }
 
 /** A entrada (um grupo com `hooks`, ou um handler direto no formato do Cursor) é do Cabeção. */
 export function isCabecaoEntry(target: HookTarget, entry: unknown): boolean {
-  if (target.layout === 'flat') {
-    const text = commandText(entry);
-    return text !== null && isCabecaoHookCommand(text);
+  return entryCommands(target, entry) !== null;
+}
+
+/**
+ * Qual das nossas entradas conta numa edição: `undefined` = todas (a remoção); senão, só as do cérebro `brain` (todos
+ * os comandos da entrada com o mesmo `--brain`).
+ */
+type BrainFilter = string | null | undefined;
+
+function isOurs(target: HookTarget, entry: unknown, brain: BrainFilter): boolean {
+  const infos = entryCommands(target, entry);
+  if (infos === null) return false;
+  return brain === undefined || infos.every((info) => sameBrain(info.brain, brain));
+}
+
+/** O cérebro das entradas desejadas (todas apontam para o mesmo). */
+function brainOfDesired(target: HookTarget, desired: ReadonlyMap<string, JsonValue>): string | null {
+  for (const entry of desired.values()) {
+    const [info] = entryCommands(target, entry) ?? [];
+    if (info !== undefined) return info.brain;
   }
-  if (!isPlainObject(entry) || !Array.isArray(entry.hooks) || entry.hooks.length === 0) return false;
-  return entry.hooks.every((handler) => {
-    const text = commandText(handler);
-    return text !== null && isCabecaoHookCommand(text);
-  });
+  return null;
 }
 
 function parseDocument(path: string, text: string): JsonObjectNode {
@@ -105,24 +130,28 @@ function eventArray(path: string, hooks: JsonObjectNode | undefined, native: str
   return prop.value;
 }
 
-/** As entradas do Cabeção em cada evento do documento. */
-export function cabecaoEntries(target: HookTarget, document: JsonValue): Map<string, JsonValue[]> {
+/** As entradas do Cabeção em cada evento do documento (com `brain`, só as daquele cérebro). */
+export function cabecaoEntries(
+  target: HookTarget,
+  document: JsonValue,
+  brain: BrainFilter = undefined,
+): Map<string, JsonValue[]> {
   const out = new Map<string, JsonValue[]>();
   const hooks = isPlainObject(document) ? document.hooks : undefined;
   if (!isPlainObject(hooks)) return out;
   for (const [native, entries] of Object.entries(hooks)) {
     if (!Array.isArray(entries)) continue;
-    const ours = entries.filter((entry) => isCabecaoEntry(target, entry)) as JsonValue[];
+    const ours = entries.filter((entry) => isOurs(target, entry, brain)) as JsonValue[];
     if (ours.length > 0) out.set(native, ours);
   }
   return out;
 }
 
 /**
- * O documento sem as entradas do Cabeção, para comparar o antes e o depois: listas e o objeto `hooks` que ficam vazios
- * contam como ausentes, e o `version` que o Cabeção acrescenta no Cursor também.
+ * O documento sem as entradas do Cabeção que a edição pode mexer, para comparar o antes e o depois: listas e o objeto
+ * `hooks` que ficam vazios contam como ausentes, e o `version` que o Cabeção acrescenta no Cursor também.
  */
-function withoutOurs(target: HookTarget, document: JsonValue, addedVersion: boolean): JsonValue {
+function withoutOurs(target: HookTarget, document: JsonValue, addedVersion: boolean, brain: BrainFilter): JsonValue {
   if (!isPlainObject(document)) return document;
   const copy: Record<string, JsonValue> = { ...(document as Record<string, JsonValue>) };
   if (addedVersion) delete copy.version;
@@ -133,7 +162,7 @@ function withoutOurs(target: HookTarget, document: JsonValue, addedVersion: bool
         hooks[native] = entries;
         continue;
       }
-      const rest = entries.filter((entry) => !isCabecaoEntry(target, entry));
+      const rest = entries.filter((entry) => !isOurs(target, entry, brain));
       if (rest.length > 0) hooks[native] = rest;
     }
     if (Object.keys(hooks).length > 0) copy.hooks = hooks;
@@ -142,7 +171,7 @@ function withoutOurs(target: HookTarget, document: JsonValue, addedVersion: bool
   return copy;
 }
 
-/** Última barreira antes de gravar: só as nossas entradas mudaram, e elas são exatamente as desejadas. */
+/** Última barreira antes de gravar: só as entradas que a edição pode mexer mudaram, e elas são exatamente as desejadas. */
 function assertOnlyOursChanged(
   target: HookTarget,
   path: string,
@@ -150,14 +179,15 @@ function assertOnlyOursChanged(
   edited: string,
   desired: ReadonlyMap<string, JsonValue> | undefined,
   addedVersion: boolean,
+  brain: BrainFilter,
 ): void {
   const after = toValue(parseJsonc(edited));
-  const ours = cabecaoEntries(target, after);
+  const ours = cabecaoEntries(target, after, brain);
   const expected = new Map([...(desired ?? new Map<string, JsonValue>())].map(([native, entry]) => [native, [entry]]));
   const same =
     ours.size === expected.size &&
     [...expected].every(([native, entries]) => deepEqual(ours.get(native), entries)) &&
-    deepEqual(withoutOurs(target, after, addedVersion), withoutOurs(target, before, false));
+    deepEqual(withoutOurs(target, after, addedVersion, brain), withoutOurs(target, before, false, brain));
   if (!same) throw new Error(`a edição de ${path} alteraria outras partes do arquivo; nada foi gravado`);
 }
 
@@ -168,17 +198,21 @@ function freshDocument(target: HookTarget, desired: ReadonlyMap<string, JsonValu
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
-/** Aplica as entradas desejadas (ou tira todas as nossas, com `desired` indefinido) no texto do arquivo. */
+/**
+ * Aplica as entradas desejadas (ou tira todas as nossas, de qualquer cérebro, com `desired` indefinido) no texto do
+ * arquivo. Na instalação, só as nossas do mesmo cérebro das desejadas contam: as de outro cérebro ficam.
+ */
 function editHooks(
   target: HookTarget,
   path: string,
   current: string,
   desired: ReadonlyMap<string, JsonValue> | undefined,
 ): { text: string; hadOurs: boolean; addedVersion: boolean } {
+  const brain: BrainFilter = desired === undefined ? undefined : brainOfDesired(target, desired);
   let text = current;
   let root = parseDocument(path, text);
   const before = toValue(root);
-  const hadOurs = cabecaoEntries(target, before).size > 0;
+  const hadOurs = cabecaoEntries(target, before, brain).size > 0;
   let addedVersion = false;
   if (target.version !== undefined) {
     const version = findProp(root, 'version');
@@ -209,7 +243,7 @@ function editHooks(
       continue;
     }
     const oursAt = () =>
-      (array as JsonArrayNode).items.flatMap((item, index) => (isCabecaoEntry(target, toValue(item)) ? [index] : []));
+      (array as JsonArrayNode).items.flatMap((item, index) => (isOurs(target, toValue(item), brain) ? [index] : []));
     let ours = oursAt();
     if (want !== undefined) {
       const [first] = ours;
@@ -221,7 +255,7 @@ function editHooks(
         text = applyEdits(text, replaceArrayItem(text, array, first, want));
         array = reread() as JsonArrayNode;
       }
-      // repetidas (de uma edição à mão): ficam só a primeira
+      // repetidas (de uma edição à mão, ou de outro Node do mesmo cérebro): fica só a primeira
       for (ours = oursAt(); ours.length > 1; ours = oursAt()) {
         text = applyEdits(text, removeArrayItem(text, array, ours.at(-1) as number));
         array = reread() as JsonArrayNode;
@@ -236,13 +270,13 @@ function editHooks(
     // a lista ficou vazia por nossa causa: sai o evento inteiro
     if (array.items.length === 0) text = removeEntry(text, root, 'hooks', native);
   }
-  if (text !== current) assertOnlyOursChanged(target, path, before, text, desired, addedVersion);
+  if (text !== current) assertOnlyOursChanged(target, path, before, text, desired, addedVersion, brain);
   return { text, hadOurs, addedVersion };
 }
 
 /**
  * Instala (`desired`) ou tira (`undefined`) os hooks do Cabeção no arquivo `path` do cliente. Um arquivo que não
- * existe é criado só na instalação.
+ * existe é criado só na instalação. A instalação troca só as entradas do mesmo cérebro; a remoção tira as de todos.
  */
 export async function applyHooks(
   target: HookTarget,
@@ -283,6 +317,13 @@ export type HookState =
   /** O arquivo existe, mas não deu para ler. */
   | 'unreadable';
 
+/** Como um hook do Cabeção lança a CLI pelo Node e pelo arquivo do bin (o que o `doctor` confere rodando). */
+export interface HookLaunch {
+  readonly program: string;
+  readonly bin: string;
+  readonly client: string;
+}
+
 export interface HookFileState {
   readonly path: string;
   readonly state: HookState;
@@ -290,45 +331,49 @@ export interface HookFileState {
   readonly events: readonly string[];
   /** Caminhos absolutos dos comandos do Cabeção que não existem mais (o Node, o arquivo do bin). */
   readonly gone?: readonly string[];
+  /** As formas Node + bin dos hooks do Cabeção no arquivo, sem repetir. */
+  readonly launches?: readonly HookLaunch[];
 }
 
-/** Os caminhos absolutos de um comando: o programa e o arquivo `.mjs`/`.js`. */
-function commandPaths(handler: unknown): string[] {
-  if (!isPlainObject(handler) || typeof handler.command !== 'string') return [];
-  let parts: string[];
-  if (Array.isArray(handler.args)) {
-    parts = [handler.command, ...handler.args.filter((arg): arg is string => typeof arg === 'string')];
-  } else {
-    parts = [...handler.command.matchAll(/'([^']*)'|"([^"]*)"|(\S+)/g)]
-      .map((match) => match[1] ?? match[2] ?? match[3] ?? '')
-      .filter((part) => part !== '&');
-  }
-  const candidates = [parts[0] ?? '', ...parts.slice(1).filter((part) => /\.[cm]?js$/.test(part))];
-  return candidates.filter((path) => path !== '' && (isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path)));
+const absolutePath = (path: string): boolean => isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path);
+
+/** Os comandos do Cabeção de todas as entradas. */
+function commandsIn(target: HookTarget, entries: Map<string, JsonValue[]>): HookCommandInfo[] {
+  return [...entries.values()].flat().flatMap((entry) => entryCommands(target, entry) ?? []);
 }
 
 /** Os caminhos das entradas do Cabeção que não existem mais. */
 function goneOf(target: HookTarget, entries: Map<string, JsonValue[]>): string[] {
   const gone = new Set<string>();
-  for (const list of entries.values()) {
-    for (const entry of list) {
-      const handlers = target.layout === 'flat' ? [entry] : isPlainObject(entry) ? (entry.hooks as unknown[]) : [];
-      for (const handler of Array.isArray(handlers) ? handlers : []) {
-        for (const path of commandPaths(handler)) if (!existsSync(path)) gone.add(path);
-      }
+  for (const info of commandsIn(target, entries)) {
+    for (const path of [info.program, ...(info.bin === null ? [] : [info.bin])]) {
+      if (absolutePath(path) && !existsSync(path)) gone.add(path);
     }
   }
   return [...gone];
 }
 
+/** As formas Node + bin, sem repetir. */
+function launchesOf(target: HookTarget, entries: Map<string, JsonValue[]>): HookLaunch[] {
+  const seen = new Map<string, HookLaunch>();
+  for (const info of commandsIn(target, entries)) {
+    if (info.bin === null) continue;
+    const key = `${info.program}\0${info.bin}\0${info.client}`;
+    if (!seen.has(key)) seen.set(key, { program: info.program, bin: info.bin, client: info.client });
+  }
+  return [...seen.values()];
+}
+
 /**
  * Lê, sem alterar nada e sem executar nenhum programa, os hooks do Cabeção no arquivo do cliente. `variants` são as
- * entradas aceitas como em dia (o caminho direto e o `npx`, para este cérebro).
+ * entradas aceitas como em dia (o caminho direto e o `npx`, para este cérebro). Com `brain`, só as entradas daquele
+ * cérebro contam para "em dia" (as de outro cérebro são de outra instalação e ficam); `events` traz todas as nossas.
  */
 export async function readHookState(
   target: HookTarget,
   path: string,
   variants: readonly ReadonlyMap<string, JsonValue>[],
+  brain?: string,
 ): Promise<HookFileState> {
   let text: string;
   try {
@@ -343,13 +388,23 @@ export async function readHookState(
   } catch {
     return { path, state: 'unreadable', events: [] };
   }
-  const ours = cabecaoEntries(target, document);
-  const events = [...ours.keys()];
-  if (ours.size === 0) return { path, state: 'missing', events };
-  const current = variants.some(
-    (desired) =>
-      desired.size === ours.size && [...desired].every(([native, entry]) => deepEqual(ours.get(native), [entry])),
-  );
-  const gone = current ? [] : goneOf(target, ours);
-  return { path, state: current ? 'current' : 'different', events, ...(gone.length > 0 ? { gone } : {}) };
+  const all = cabecaoEntries(target, document);
+  const events = [...all.keys()];
+  if (all.size === 0) return { path, state: 'missing', events };
+  const ours = brain === undefined ? all : cabecaoEntries(target, document, brain);
+  const current =
+    ours.size > 0 &&
+    variants.some(
+      (desired) =>
+        desired.size === ours.size && [...desired].every(([native, entry]) => deepEqual(ours.get(native), [entry])),
+    );
+  const gone = current ? [] : goneOf(target, all);
+  const launches = launchesOf(target, all);
+  return {
+    path,
+    state: current ? 'current' : 'different',
+    events,
+    ...(gone.length > 0 ? { gone } : {}),
+    ...(launches.length > 0 ? { launches } : {}),
+  };
 }

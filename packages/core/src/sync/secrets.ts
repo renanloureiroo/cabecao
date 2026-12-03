@@ -114,6 +114,72 @@ export function isClearlyBinary(path: string, head: Uint8Array): boolean {
   return magic(head) || head.subarray(0, HEAD_BYTES).includes(0);
 }
 
+/** Quantos bytes do começo do arquivo `isClearlyBinary` olha. */
+export const BINARY_HEAD_BYTES = HEAD_BYTES;
+
+/** Extensões de mídia (imagem, áudio, vídeo, fonte) entre os formatos de `BINARY_FORMATS`. */
+const MEDIA_EXTENSIONS: ReadonlySet<string> = new Set([
+  // imagem
+  'png',
+  'apng',
+  'jpg',
+  'jpeg',
+  'jfif',
+  'jpe',
+  'gif',
+  'webp',
+  'bmp',
+  'ico',
+  'cur',
+  'tif',
+  'tiff',
+  'heic',
+  'heif',
+  'avif',
+  'psd',
+  // áudio
+  'mp3',
+  'wav',
+  'ogg',
+  'oga',
+  'opus',
+  'flac',
+  'm4a',
+  'm4b',
+  'mka',
+  // vídeo
+  'mp4',
+  'm4v',
+  'mov',
+  '3gp',
+  'qt',
+  'avi',
+  'ogv',
+  'webm',
+  'mkv',
+  // fonte
+  'woff',
+  'woff2',
+  'ttf',
+  'otf',
+]);
+
+/**
+ * Binário que o scanner não lê por inteiro (`isClearlyBinary`) e que NÃO é mídia de verdade: compactado, documento de
+ * escritório, PDF, executável, banco de dados... Dentro deles pode haver qualquer texto (um `.env` num `.zip`), e o
+ * scanner não o vê. Mídia (imagem, áudio, vídeo, fonte) só conta como mídia com a assinatura do formato no começo: uma
+ * extensão de imagem com um byte nulo e texto no resto não é imagem. Usado na guarda dos arquivos temporários das
+ * tarefas (`work/<p>/<t>/files/`), onde quem grava é agente; fora dali, um anexo binário continua como sempre foi.
+ */
+export function isOpaqueBinary(path: string, head: Uint8Array): boolean {
+  if (!isClearlyBinary(path, head)) return false;
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  if (!MEDIA_EXTENSIONS.has(ext)) return true;
+  const magic = MAGIC_BY_EXTENSION.get(ext);
+  return magic === undefined || !magic(head);
+}
+
 // --- Texto em janelas ---------------------------------------------------------------------------------------------
 
 /** Achado com o texto da linha, para conferir se a linha já está no remoto. */

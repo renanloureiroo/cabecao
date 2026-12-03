@@ -12,17 +12,27 @@
 // com commit, `op`, `session_handle` e `undo`, pelo mesmo fluxo de `executeBatch`.
 //
 // A nota pode ser editada à mão no Obsidian: as seções que o Cabeção não conhece ficam onde estão, e só as seções
-// conhecidas são trocadas ou acrescidas. Um arquivo de `files/` grande demais, com possível segredo ou com nome de
-// arquivo de instrução de cliente de IA não entra no commit: fica só no disco desta máquina, vai para o
-// `.git/info/exclude` e é relatado, sem derrubar a gravação da nota.
-import { lstat, mkdir, readdir, readFile, readlink, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+// conhecidas são trocadas ou acrescidas. Um arquivo de `files/` que não passa na guarda (`sync/work-guard.ts`: nome com
+// caractere de controle, nome de arquivo de instrução de cliente de IA, grande demais, binário que não é mídia,
+// possível segredo) não entra no commit: fica só no disco desta máquina, vai para o bloco do Cabeção no
+// `.git/info/exclude` e é relatado, sem derrubar a gravação da nota. A mesma guarda vale no sync.
+import { lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { IndexedNote } from '../db/index.ts';
 import { listNotes } from '../db/index.ts';
 import { connection } from '../db/open.ts';
 import type { CommitChange, StatusEntry } from '../git/index.ts';
-import { excludeLocally, runGit, statusPorcelain } from '../git/index.ts';
-import { scanFile, scanWorktreeFile } from '../sync/secrets.ts';
+import {
+  excludeLocally,
+  ignoredBy,
+  pruneLocalExcludes,
+  runGit,
+  statusPorcelain,
+  unexcludeLocally,
+} from '../git/index.ts';
+import { isConflictCopyPath } from '../sync/conflict-name.ts';
+import type { WorkGuardProblem, WorkGuardReason } from '../sync/work-guard.ts';
+import { CONTROL_CHAR_RE, formatBytes, guardWorkFile } from '../sync/work-guard.ts';
 import { isSafeRelativePath, isUlid, normalizeNfc, toPosixPath, ulid, writeFileAtomic } from '../util/index.ts';
 import type { TaskLocation, WriteResult } from '../vault/index.ts';
 import {
@@ -41,13 +51,12 @@ import {
   updateNote,
   WORK_ARCHIVE_DIR,
   WORK_DIR,
-  WORK_FILE_MAX_BYTES,
   WORK_FILES_DIR,
   WORK_GLOBAL_PROJECT,
   WORK_RESERVED_PROJECTS,
 } from '../vault/index.ts';
 import type { BrainContext } from './context.ts';
-import { withFreshIndex } from './context.ts';
+import { withFreshIndex, withWriteLock } from './context.ts';
 import type { DataEnvelope, DataItem } from './envelope.ts';
 import { DATA_NOTICE, dataItem } from './envelope.ts';
 import type { IssueOutput } from './errors.ts';
@@ -56,6 +65,7 @@ import { activeTaskOf, clearActiveTask, markSaved, setActiveTask } from './local
 import type { Prepared, PreparedFiles } from './write.ts';
 import {
   agentEditProvenance,
+  assertAgentMayWrite,
   assertAgentText,
   executeBatch,
   existingNoteApproved,
@@ -368,18 +378,26 @@ export interface WorkFileOutput {
   readonly bytes: number;
 }
 
-export type WorkFileSkipReason = 'too_large' | 'secret' | 'instruction_file' | 'unreadable';
+export type WorkFileSkipReason = WorkGuardReason | 'ignored';
 
-/** Um arquivo que ficou fora do commit (só no disco desta máquina). */
+/** Um arquivo que ficou fora do commit. */
 export interface WorkFileSkipped {
   readonly path: string;
   /**
    * `too_large`: acima de `WORK_FILE_MAX_BYTES`; `secret`: possível segredo (o valor nunca aparece);
    * `instruction_file`: nome de arquivo de instrução de cliente de IA (`CLAUDE.md`, `AGENTS.md`...), que um cliente
-   * carregaria como instrução; `unreadable`: não deu para ler o arquivo para procurar segredos (tente de novo).
+   * carregaria como instrução; `binary`: binário que o scanner de segredos não lê por inteiro e que não é mídia
+   * (compactado, documento de escritório, PDF, executável, banco de dados...); `invalid_name`: caractere de controle no
+   * nome; `ignored`: o git ignora o nome por uma regra do usuário (`.gitignore`, exclude); `unreadable`: não deu para
+   * ler o arquivo para procurar segredos (tente de novo).
    */
   readonly reason: WorkFileSkipReason;
   readonly detail: string;
+  /**
+   * `true`: o arquivo com o conteúdo recusado está no disco desta máquina (fora do git). `false`: um `files[]` recusado
+   * num caminho que já está no git não é gravado em lugar nenhum; o arquivo continua com a versão anterior.
+   */
+  readonly on_disk: boolean;
 }
 
 export interface WorkStartInput {
@@ -535,6 +553,13 @@ export interface WorkPruneOutput {
     /** Arquivos que estavam no git (os que não estavam também saem do disco). */
     readonly files: number;
   }[];
+  /**
+   * Pastas `files/` do arquivo morto sem nota ao lado (o que sobra de um `undo` de `work_close`) apagadas do disco: só
+   * tinham arquivos fora do git. As que casavam com uma tarefa aberta voltaram para ela em vez de serem apagadas.
+   */
+  readonly orphans: readonly string[];
+  /** Pastas que a limpeza pulou (link simbólico no caminho, nota ilegível...), com o motivo; as outras foram limpas. */
+  readonly skipped: readonly { readonly path: string; readonly reason: string }[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -780,24 +805,16 @@ async function taskRefOf(ctx: BrainContext, session: string, value: unknown, too
 
 const absolute = (ctx: BrainContext, path: string): string => join(ctx.root, ...path.split('/'));
 
-/** Tamanho legível e igual em qualquer máquina (sem locale): `512 B`, `12,3 KB`, `4,8 MB`. */
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ['KB', 'MB', 'GB'];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${(Math.round(value * 10) / 10).toFixed(1).replace('.', ',')} ${units[unit]}`;
-}
-
 const codeSpan = (text: string): string => (text.includes('`') ? `\`\` ${text} \`\`` : `\`${text}\``);
 
-/** Linhas da seção `Arquivos`: caminho relativo à pasta da tarefa, em código, e o tamanho. Ordem de código. */
+/**
+ * Linhas da seção `Arquivos`: caminho relativo à pasta da tarefa, em código, e o tamanho. Ordem de código. Um nome com
+ * caractere de controle nunca chega aqui (a guarda o deixa fora do git e da lista), mas por garantia fica de fora:
+ * uma quebra de linha nele forjaria uma seção na nota.
+ */
 function filesListing(files: readonly WorkFileOutput[]): string[] {
   return [...files]
+    .filter((file) => !CONTROL_CHAR_RE.test(file.name))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((file) => `- ${codeSpan(file.name)} · ${formatBytes(file.bytes)}`);
 }
@@ -841,75 +858,109 @@ async function ignoredFiles(ctx: BrainContext, dir: string): Promise<string[]> {
 }
 
 /**
- * A guarda de um arquivo de `files/` que iria para o git: nome de arquivo de instrução, tamanho e scanner de segredos
- * do lado do agente (o marcador `cabecao:allow-secret` não vale: quem grava aqui é agente). `null` quando passa.
+ * A impressão de um arquivo conferido: tamanho, hora da última mudança e inode, lidos sem seguir link simbólico.
+ * `null` para "não existe". É o que `beforeCommit` compara para saber se o arquivo mudou depois da conferência.
  */
-async function guardFile(
-  ctx: BrainContext,
-  path: string,
-  data: Buffer | null,
-  size: number,
-): Promise<Omit<WorkFileSkipped, 'path'> | null> {
-  if (isClientInstructionFile(path)) {
-    return {
-      reason: 'instruction_file',
-      detail: 'nome de arquivo de instrução de cliente de IA: um cliente o carregaria como instrução',
-    };
-  }
-  if (size > WORK_FILE_MAX_BYTES) {
-    return {
-      reason: 'too_large',
-      detail: `${formatBytes(size)}; o limite é ${formatBytes(WORK_FILE_MAX_BYTES)} por arquivo`,
-    };
-  }
-  const scanned =
-    data !== null
-      ? { hits: scanFile(path, data, 'pending', { honorAllowMarker: false }) }
-      : await scanWorktreeFile(absolute(ctx, path), path, 'pending', { honorAllowMarker: false });
-  if ('unscannable' in scanned) {
-    return { reason: 'unreadable', detail: `não deu para ler o arquivo: ${scanned.unscannable}`.slice(0, 300) };
-  }
-  if (scanned.hits.length > 0) {
-    const where = scanned.hits
-      .slice(0, 3)
-      .map((hit) => `linha ${hit.line}: regra ${hit.rule} (${hit.description})`)
-      .join('; ');
-    return {
-      reason: 'secret',
-      detail: `possível segredo (${where}${scanned.hits.length > 3 ? `; e mais ${scanned.hits.length - 3}` : ''})`,
-    };
+type FileStampLite = { readonly size: number; readonly mtimeMs: number; readonly ino: number } | null;
+
+async function stampOf(path: string): Promise<FileStampLite> {
+  const info = await lstat(path).catch(() => null);
+  return info === null ? null : { size: info.size, mtimeMs: info.mtimeMs, ino: info.ino };
+}
+
+const sameStamp = (a: FileStampLite, b: FileStampLite): boolean =>
+  a === null || b === null ? a === b : a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+
+/** O conteúdo de um arquivo do disco para a guarda: o destino de um link, ou o arquivo pequeno inteiro; senão `null`. */
+async function contentFor(file: string, info: import('node:fs').Stats): Promise<Buffer | null> {
+  try {
+    if (info.isSymbolicLink()) return await readlink(file, { encoding: 'buffer' });
+    if (info.size <= 1 << 20) return await readFile(file);
+  } catch {
+    // a guarda lê de novo (e relata `unreadable` se não der)
   }
   return null;
 }
 
 /** O plano dos arquivos de uma gravação: o que entra no commit, o que fica de fora e a lista final. */
 interface FilesPlan {
-  readonly prepared: PreparedFiles | undefined;
-  readonly committed: string[];
+  prepared: PreparedFiles | undefined;
+  /** Caminhos no commit; `beforeCommit` tira os que mudaram depois de conferidos. */
+  committed: string[];
   readonly skipped: WorkFileSkipped[];
-  /** O que a seção `Arquivos` lista depois da gravação. */
-  readonly listing: WorkFileOutput[];
+  /** O que a seção `Arquivos` lista depois da gravação (só o que está ou vai estar no git). */
+  listing: WorkFileOutput[];
+}
+
+interface PlanOptions {
+  /** Fechamento: um arquivo rastreado que não passou na guarda sai do git (não vai para o lugar novo) e da lista. */
+  readonly closing?: boolean;
+  /** Regrava a seção `Arquivos` da nota quando `beforeCommit` tirou um arquivo do commit. */
+  readonly relist?: (listing: readonly WorkFileOutput[]) => Promise<void>;
+}
+
+const skipOf = (path: string, problem: Omit<WorkFileSkipped, 'path' | 'on_disk'>, onDisk = true): WorkFileSkipped => ({
+  path,
+  reason: problem.reason,
+  detail: problem.detail,
+  on_disk: onDisk,
+});
+
+/**
+ * Os caminhos novos (`add`) do commit que o git ignora agora por uma regra do USUÁRIO: o `git add` sem `-f` falharia
+ * neles e derrubaria a gravação inteira. Um padrão do Cabeção já foi tirado em `apply`.
+ */
+async function ignoredAdds(ctx: BrainContext, paths: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [path, match] of await ignoredBy(ctx.root, paths)) {
+    out.set(
+      path,
+      `o git ignora este nome por uma regra do usuário (${match.source}:${match.line}: ${match.pattern}); ficou só no disco desta máquina`,
+    );
+  }
+  return out;
 }
 
 /**
  * Junta as mudanças de `files/` no disco (novas, alteradas, apagadas, pelo `git status`, que já respeita o
- * `.gitignore` e o `.git/info/exclude`) e os arquivos enviados em `files[]`. Cada arquivo que iria para o commit passa
- * pela guarda; o que não passa fica só no disco e, se não está no git, vai para o `.git/info/exclude`.
+ * `.gitignore` e o `.git/info/exclude`), os arquivos do disco que o próprio Cabeção pôs no exclude e agora passam na
+ * guarda, e os arquivos enviados em `files[]`. Cada arquivo que iria para o commit passa pela guarda
+ * (`guardWorkFile`); o que não passa fica só no disco e, se não está no git, vai para o bloco do Cabeção no
+ * `.git/info/exclude`. Um nome que uma regra do USUÁRIO ignora (`.gitignore`, as linhas dele no exclude) fica fora do
+ * commit (`ignored`) sem derrubar a gravação. O que vai para o commit tem a impressão anotada (`stampOf`), e
+ * `beforeCommit` tira do commit o que mudou desde a conferência.
  */
 async function planFiles(
   ctx: BrainContext,
   dir: string,
   inputs: readonly { name: string; data: Buffer }[],
   summary: CommitChange,
+  options: PlanOptions = {},
 ): Promise<FilesPlan> {
   const filesDir = `${dir}/${WORK_FILES_DIR}`;
   const tracked = await trackedFiles(ctx, filesDir);
   const entries: StatusEntry[] = await statusPorcelain(ctx.root, { paths: [filesDir] });
   const include = new Map<string, 'add' | 'update' | 'delete'>();
-  const skipped = new Map<string, Omit<WorkFileSkipped, 'path'>>();
+  const skipped = new Map<string, WorkFileSkipped>();
   const exclude = new Set<string>();
+  const unexclude = new Set<string>();
   const writes = new Map<string, Buffer>();
   const sizes = new Map<string, number>();
+  /** A impressão conferida de cada caminho do commit; a dos escritos por `apply` é anotada lá. */
+  const stamps = new Map<string, FileStampLite>();
+
+  /** Um arquivo do disco que iria para o commit: guarda e impressão. `false` quando não passou. */
+  const checkDisk = async (path: string, info: import('node:fs').Stats): Promise<WorkGuardProblem | null> => {
+    const file = absolute(ctx, path);
+    const data = await contentFor(file, info);
+    const size = data?.length ?? info.size;
+    const problem = await guardWorkFile(path, file, data, size);
+    if (problem === null) {
+      sizes.set(path, size);
+      stamps.set(path, { size: info.size, mtimeMs: info.mtimeMs, ino: info.ino });
+    }
+    return problem;
+  };
 
   for (const entry of entries) {
     for (const path of [entry.path, entry.origPath]) {
@@ -918,47 +969,93 @@ async function planFiles(
       const untracked = entry.index === '?' && !tracked.has(path);
       const info = await lstat(absolute(ctx, path)).catch(() => null);
       if (info === null) {
-        if (tracked.has(path)) include.set(path, 'delete');
+        if (tracked.has(path)) {
+          include.set(path, 'delete');
+          stamps.set(path, null);
+        }
         continue;
       }
       if (!info.isFile() && !info.isSymbolicLink()) continue;
-      let data: Buffer | null = null;
-      try {
-        if (info.isSymbolicLink()) data = await readlink(absolute(ctx, path), { encoding: 'buffer' });
-        else if (info.size <= 1 << 20) data = await readFile(absolute(ctx, path));
-      } catch {
-        data = null;
-      }
-      const size = data?.length ?? info.size;
-      const problem = await guardFile(ctx, path, data, size);
+      const problem = await checkDisk(path, info);
       if (problem !== null) {
-        skipped.set(path, problem);
+        skipped.set(path, skipOf(path, problem));
         if (untracked && problem.reason !== 'unreadable') exclude.add(path);
         continue;
       }
       include.set(path, tracked.has(path) ? 'update' : 'add');
-      sizes.set(path, size);
     }
   }
 
+  // os do disco que o Cabeção pôs no exclude numa gravação anterior e agora passam na guarda voltam para o git (os que
+  // continuam recusados ficam como estão, sem relatar de novo)
+  const hidden = await ignoredFiles(ctx, filesDir);
+  for (const [path, match] of await ignoredBy(ctx.root, hidden)) {
+    if (!match.ours || include.has(path) || skipped.has(path)) continue;
+    const info = await lstat(absolute(ctx, path)).catch(() => null);
+    if (info === null || (!info.isFile() && !info.isSymbolicLink())) continue;
+    if ((await checkDisk(path, info)) !== null) continue;
+    unexclude.add(path);
+    include.set(path, 'add');
+  }
+
   const previous = new Map<string, Buffer | null>();
+  // nunca através de link simbólico: um caminho de `files[]` que passa por um recusa a gravação antes de tudo
+  for (const input of inputs) await resolveVaultPath(ctx.root, `${filesDir}/${input.name}`, { write: true });
+  const inputIgnored = await ignoredBy(
+    ctx.root,
+    inputs.map((input) => `${filesDir}/${input.name}`).filter((path) => !tracked.has(path)),
+  );
   for (const input of inputs) {
     const path = `${filesDir}/${input.name}`;
-    // o caminho pedido pode já existir com outra grafia (macOS e Windows não diferenciam maiúsculas)
-    const current = await readFile(absolute(ctx, path)).catch(() => null);
-    const problem = await guardFile(ctx, path, input.data, input.data.length);
     skipped.delete(path);
     include.delete(path);
+    unexclude.delete(path);
+    stamps.delete(path);
+    // nunca através de link simbólico: nem para ler o que existe, nem para gravar
+    const file = await resolveVaultPath(ctx.root, path, { write: true });
+    // o caminho pedido pode já existir com outra grafia (macOS e Windows não diferenciam maiúsculas)
+    const current = await readFile(file).catch(() => null);
+    const problem = await guardWorkFile(path, file, input.data, input.data.length);
     if (problem !== null) {
-      skipped.set(path, problem);
-      if (!tracked.has(path)) {
+      if (tracked.has(path)) {
+        // a versão anterior continua no disco e no git: o conteúdo recusado não é gravado em lugar nenhum
+        skipped.set(
+          path,
+          skipOf(
+            path,
+            {
+              reason: problem.reason,
+              detail: `${problem.detail}; não foi gravado: o arquivo já está no git e ficou com a versão anterior`,
+            },
+            false,
+          ),
+        );
+      } else {
         // fica só no disco desta máquina, fora do git
+        skipped.set(path, skipOf(path, problem));
         writes.set(path, input.data);
         previous.set(path, current);
         exclude.add(path);
       }
       continue;
     }
+    const ignored = inputIgnored.get(path);
+    if (ignored !== undefined && !ignored.ours) {
+      // uma regra do usuário ignora este nome: fica só no disco, e a regra é dele
+      skipped.set(
+        path,
+        skipOf(path, {
+          reason: 'ignored',
+          detail: `o git ignora este nome por uma regra do usuário (${ignored.source}:${ignored.line}: ${ignored.pattern}); ficou só no disco desta máquina`,
+        }),
+      );
+      if (current?.equals(input.data) !== true) {
+        writes.set(path, input.data);
+        previous.set(path, current);
+      }
+      continue;
+    }
+    if (ignored?.ours === true) unexclude.add(path);
     const unchanged = current?.equals(input.data) === true;
     if (!unchanged) {
       writes.set(path, input.data);
@@ -966,6 +1063,7 @@ async function planFiles(
     }
     if (!unchanged || !tracked.has(path)) include.set(path, tracked.has(path) ? 'update' : 'add');
     else if (entries.some((entry) => entry.path === path)) include.set(path, 'update');
+    if (unchanged && include.has(path)) stamps.set(path, await stampOf(file));
     sizes.set(path, input.data.length);
   }
 
@@ -973,45 +1071,87 @@ async function planFiles(
   const listed = new Map<string, number>();
   for (const path of tracked) {
     if (include.get(path) === 'delete') continue;
+    // no fechamento, o rastreado recusado não vai para o lugar novo: sai do git
+    if (options.closing === true && skipped.has(path)) continue;
     const size = sizes.get(path) ?? (await lstat(absolute(ctx, path)).catch(() => null))?.size;
     if (size !== undefined) listed.set(path, size);
   }
   for (const [path, action] of include) if (action !== 'delete') listed.set(path, sizes.get(path) ?? 0);
-  const listing = [...listed]
-    .map(([path, bytes]) => ({ path, name: path.slice(dir.length + 1), bytes }))
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const toListing = (): WorkFileOutput[] =>
+    [...listed]
+      .filter(([path]) => !CONTROL_CHAR_RE.test(path))
+      .map(([path, bytes]) => ({ path, name: path.slice(dir.length + 1), bytes }))
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-  const committed = [...include.keys()].sort();
-  const hasWork = committed.length > 0 || writes.size > 0 || exclude.size > 0;
-  const prepared: PreparedFiles | undefined = !hasWork
-    ? undefined
-    : {
-        paths: committed,
-        lines: committed.map((path) => `${include.get(path)}: ${path}`),
-        summary,
-        apply: async () => {
-          for (const [path, data] of writes) {
-            await writeFileAtomic(await resolveVaultPath(ctx.root, path, { write: true }), data);
-          }
-          if (exclude.size > 0) await excludeLocally(ctx.root, [...exclude]);
-        },
-        rollback: async () => {
-          for (const [path, data] of previous) {
-            try {
-              if (data === null) await rm(absolute(ctx, path), { force: true });
-              else await writeFileAtomic(absolute(ctx, path), data);
-            } catch {
-              // melhor esforço
-            }
-          }
-        },
-      };
-  return {
-    prepared,
-    committed,
-    skipped: [...skipped].map(([path, problem]) => ({ path, ...problem })).sort((a, b) => (a.path < b.path ? -1 : 1)),
-    listing,
+  const plan: FilesPlan = {
+    prepared: undefined,
+    committed: [...include.keys()].sort(),
+    skipped: [],
+    listing: toListing(),
   };
+  const sortSkipped = (): void => {
+    plan.skipped.splice(0, plan.skipped.length, ...[...skipped.values()].sort((a, b) => (a.path < b.path ? -1 : 1)));
+  };
+  sortSkipped();
+  const hasWork = plan.committed.length > 0 || writes.size > 0 || exclude.size > 0 || unexclude.size > 0;
+  if (!hasWork) return plan;
+  const lineOf = (path: string): string => `${include.get(path)}: ${path}`;
+  plan.prepared = {
+    paths: plan.committed,
+    lines: plan.committed.map(lineOf),
+    summary,
+    apply: async () => {
+      for (const [path, data] of writes) {
+        const target = await resolveVaultPath(ctx.root, path, { write: true });
+        await writeFileAtomic(target, data);
+        if (include.has(path)) stamps.set(path, await stampOf(target));
+      }
+      if (exclude.size > 0) await excludeLocally(ctx.root, [...exclude]);
+      if (unexclude.size > 0) await unexcludeLocally(ctx.root, [...unexclude]);
+    },
+    beforeCommit: async () => {
+      // mudou depois de conferido: fica para a próxima gravação (ou o sync), que confere o conteúdo novo
+      const dropped = new Set<string>();
+      for (const path of plan.committed) {
+        if (stamps.has(path) && !sameStamp(stamps.get(path) ?? null, await stampOf(absolute(ctx, path)))) {
+          dropped.add(path);
+        }
+      }
+      // um nome que uma regra do usuário passou a ignorar (ou ignorava por baixo do padrão do Cabeção)
+      const adds = plan.committed.filter((path) => include.get(path) === 'add' && !dropped.has(path));
+      for (const [path, detail] of await ignoredAdds(ctx, adds)) {
+        dropped.add(path);
+        skipped.set(path, skipOf(path, { reason: 'ignored', detail }));
+      }
+      if (dropped.size === 0) return undefined;
+      for (const path of dropped) {
+        listed.delete(path);
+        if (tracked.has(path)) {
+          // continua no git com a versão anterior
+          const size = (await lstat(absolute(ctx, path)).catch(() => null))?.size;
+          if (size !== undefined) listed.set(path, size);
+        }
+      }
+      plan.committed = plan.committed.filter((path) => !dropped.has(path));
+      plan.listing = toListing();
+      sortSkipped();
+      await options.relist?.(plan.listing);
+      return { paths: plan.committed, lines: plan.committed.map(lineOf) };
+    },
+    rollback: async () => {
+      for (const [path, data] of previous) {
+        try {
+          // só pelo caminho conferido: um link simbólico no caminho recusa, e nada é escrito fora do cérebro
+          const target = await resolveVaultPath(ctx.root, path, { write: true });
+          if (data === null) await rm(target, { force: true });
+          else await writeFileAtomic(target, data);
+        } catch {
+          // melhor esforço
+        }
+      }
+    },
+  };
+  return plan;
 }
 
 /** A pasta `files/` da tarefa no disco (criada se faltar, nunca através de link simbólico). Devolve o caminho absoluto. */
@@ -1028,6 +1168,117 @@ async function filesOnDisk(ctx: BrainContext, dir: string): Promise<{ files: Wor
     files: all.slice(0, MAX_LISTED_FILES).map((file) => ({ ...file, name: file.path.slice(dir.length + 1) })),
     truncated: Math.max(0, all.length - MAX_LISTED_FILES),
   };
+}
+
+/** Regrava só a seção `Arquivos` de uma nota de tarefa no disco (depois que `beforeCommit` tirou um arquivo). */
+async function rewriteListing(ctx: BrainContext, notePath: string, listing: readonly WorkFileOutput[]): Promise<void> {
+  const file = await resolveVaultPath(ctx.root, notePath, { write: true });
+  const text = await readFile(file, 'utf8');
+  const match = /^(---\r?\n[\s\S]*?\r?\n---\r?\n)([\s\S]*)$/.exec(text);
+  const head = match?.[1] ?? '';
+  const body = match?.[2] ?? text;
+  const parsed = parseTaskBody(body);
+  setSection(parsed, 'files', filesListing(listing));
+  await writeFileAtomic(file, `${head}${renderTaskBody(parsed)}`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Órfãos do arquivo morto
+
+/**
+ * Pastas de tarefa no arquivo morto (`work/_archive/<projeto>/<pasta>`) sem nota ao lado, com uma pasta `files/`: o
+ * que sobra de um `undo` de `work_close` (os arquivos fora do git não voltam com o `undo`, que só desfaz o commit).
+ */
+async function orphanDirs(ctx: BrainContext, project?: string): Promise<string[]> {
+  const projects =
+    project !== undefined ? [project] : await readdir(absolute(ctx, WORK_ARCHIVE_DIR)).catch(() => [] as string[]);
+  const out: string[] = [];
+  for (const name of projects) {
+    const projectDir = `${WORK_ARCHIVE_DIR}/${name}`;
+    const info = await lstat(absolute(ctx, projectDir)).catch(() => null);
+    if (info === null || !info.isDirectory()) continue;
+    for (const entry of await readdir(absolute(ctx, projectDir), { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const taskDirPath = `${projectDir}/${entry.name}`;
+      const children = await readdir(absolute(ctx, taskDirPath)).catch(() => [] as string[]);
+      if (children.some((child) => /\.md$/i.test(child))) continue;
+      if (!children.some((child) => child.toLowerCase() === WORK_FILES_DIR)) continue;
+      out.push(taskDirPath);
+    }
+  }
+  return out.sort();
+}
+
+/** Arquivos (e links) dentro de `dir`, relativos a ele, sem seguir link simbólico. */
+async function walkNoFollow(base: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (rel: string): Promise<void> => {
+    const entries = await readdir(rel === '' ? base : join(base, ...rel.split('/')), { withFileTypes: true }).catch(
+      () => [],
+    );
+    for (const entry of entries) {
+      const child = rel === '' ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) await walk(child);
+      else out.push(child);
+    }
+  };
+  await walk('');
+  return out.sort();
+}
+
+/** Apaga as pastas vazias de `dir` para cima, até `stop` (exclusive). Nunca apaga pasta com conteúdo. */
+async function removeEmptyDirs(ctx: BrainContext, dir: string, stop: string): Promise<void> {
+  const walk = async (rel: string): Promise<void> => {
+    for (const entry of await readdir(absolute(ctx, rel), { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory()) await walk(`${rel}/${entry.name}`);
+    }
+    await rmdir(absolute(ctx, rel)).catch(() => undefined);
+  };
+  await walk(dir);
+  for (let current = dir.slice(0, dir.lastIndexOf('/')); current.length > stop.length; ) {
+    await rmdir(absolute(ctx, current)).catch(() => undefined);
+    current = current.slice(0, current.lastIndexOf('/'));
+  }
+}
+
+/**
+ * Traz de volta para a pasta `files/` da tarefa aberta os arquivos que um `undo` de `work_close` deixou no arquivo
+ * morto (`work/_archive/<projeto>/<slug>` ou `<slug>-<n>`, sem nota ao lado). Não sobrescreve o que já existe na
+ * tarefa (o que não pôde voltar fica onde estava), não segue link simbólico e não mexe numa pasta com arquivo no git
+ * (aí não é sobra de `undo`). Uma pasta `<slug>-<n>` que é de outra tarefa aberta com esse nome fica para ela.
+ */
+async function restoreOrphans(ctx: BrainContext, location: TaskLocation): Promise<void> {
+  if (location.archived) return;
+  const slug = location.task.toLowerCase();
+  const suffixed = new RegExp(`^${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-\\d+$`);
+  for (const orphan of await orphanDirs(ctx, location.project)) {
+    const name = orphan.slice(orphan.lastIndexOf('/') + 1).toLowerCase();
+    if (name !== slug && !suffixed.test(name)) continue;
+    if (name !== slug && (await lstat(absolute(ctx, taskDir(location.project, name))).catch(() => null)) !== null) {
+      continue;
+    }
+    try {
+      await restoreOrphan(ctx, orphan, location.dir);
+    } catch {
+      // melhor esforço: o que não voltou continua no arquivo morto, e o prune decide depois
+    }
+  }
+}
+
+async function restoreOrphan(ctx: BrainContext, orphan: string, dir: string): Promise<void> {
+  const from = `${orphan}/${WORK_FILES_DIR}`;
+  const source = await resolveVaultPath(ctx.root, from, { write: true });
+  const info = await lstat(source);
+  if (!info.isDirectory()) return;
+  if ((await trackedFiles(ctx, from)).size > 0) return;
+  for (const rel of await walkNoFollow(source)) {
+    const target = `${dir}/${WORK_FILES_DIR}/${rel}`;
+    if ((await lstat(absolute(ctx, target)).catch(() => null)) !== null) continue;
+    const resolved = await resolveVaultPath(ctx.root, target, { write: true });
+    await mkdir(dirname(resolved), { recursive: true });
+    await rename(join(source, ...rel.split('/')), resolved);
+  }
+  await removeEmptyDirs(ctx, from, WORK_ARCHIVE_DIR);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1095,6 +1346,16 @@ const START_NEXT_STEP =
   'avanço relevante, passando o session_handle; arquivos temporários vão na pasta files_dir. Ao terminar, work_close ' +
   'e remember do que for durável.';
 
+/**
+ * Um slug que daria um arquivo de controle: `<slug>.md` com nome de arquivo de instrução de cliente de IA (`gemini.md`
+ * abre como `GEMINI.md` no macOS e no Windows, e um cliente o carregaria como instrução, com o `goal` do agente
+ * dentro) ou no formato de cópia de conflito do sync. Conta como ocupado e recebe sufixo.
+ */
+function reservedSlug(project: string, slug: string): boolean {
+  const path = `${taskDir(project, slug)}/${slug}.md`;
+  return isClientInstructionFile(path) || isConflictCopyPath(path) || isConflictCopyPath(path.toLowerCase());
+}
+
 /** Slug livre no projeto (abertas e fechadas) e no cérebro inteiro (para `[[slug]]` não ficar ambíguo). */
 async function uniqueTaskSlug(ctx: BrainContext, project: string, title: string, id: string): Promise<string> {
   const base =
@@ -1120,7 +1381,7 @@ async function uniqueTaskSlug(ctx: BrainContext, project: string, title: string,
   for (const stem of stems) taken.add(stem);
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? base : `${base}-${n}`;
-    if (!taken.has(candidate)) return candidate;
+    if (!taken.has(candidate) && !reservedSlug(project, candidate)) return candidate;
   }
 }
 
@@ -1187,6 +1448,8 @@ export async function workStart(ctx: BrainContext, input: WorkStartInput): Promi
       });
     }
     const filesDir = await ensureFilesDir(ctx, match.location.dir);
+    // o que um `undo` de `work_close` deixou no arquivo morto volta para a tarefa
+    await withWriteLock(ctx, () => restoreOrphans(ctx, match.location));
     const { files, truncated } = await filesOnDisk(ctx, match.location.dir);
     const summary = await summaryOf(ctx, match);
     await setActiveTask(
@@ -1234,6 +1497,8 @@ export async function workStart(ctx: BrainContext, input: WorkStartInput): Promi
     const slug = await uniqueTaskSlug(ctx, project, title, id);
     const dir = taskDir(project, slug);
     const path = `${dir}/${slug}.md`;
+    // a mesma conferência das outras escritas de agente, no caminho final
+    assertAgentMayWrite(ctx, path, 'create');
     const fields: Record<string, unknown> = {
       title,
       ...(ticket === undefined ? {} : { aliases: [ticket] }),
@@ -1327,6 +1592,32 @@ export async function workStart(ctx: BrainContext, input: WorkStartInput): Promi
 // ---------------------------------------------------------------------------------------------------------------
 // workSave
 
+/**
+ * A frase do `next_step` sobre os arquivos que ficaram fora do commit, dizendo o que aconteceu com cada grupo: os que
+ * estão só no disco desta máquina e os `files[]` recusados num caminho já rastreado, que não foram gravados.
+ */
+function skippedText(skipped: readonly WorkFileSkipped[]): string {
+  if (skipped.length === 0) return '';
+  const onDisk = skipped.filter((item) => item.on_disk).length;
+  const nowhere = skipped.length - onDisk;
+  const parts: string[] = [];
+  if (onDisk > 0) {
+    parts.push(
+      onDisk === 1
+        ? 'um está só no disco desta máquina, fora do git'
+        : `${onDisk} estão só no disco desta máquina, fora do git`,
+    );
+  }
+  if (nowhere > 0) {
+    parts.push(
+      nowhere === 1
+        ? 'um não foi gravado (já estava no git, e o conteúdo novo não passou na guarda: ficou a versão anterior)'
+        : `${nowhere} não foram gravados (já estavam no git, e o conteúdo novo não passou na guarda: ficou a versão anterior)`,
+    );
+  }
+  return ` ${skipped.length === 1 ? 'Um arquivo ficou' : `${skipped.length} arquivos ficaram`} fora do commit (veja files_skipped): ${parts.join('; ')}.`;
+}
+
 const SAVE_LISTS = ['done', 'next', 'plan', 'findings', 'decisions', 'gotchas'] as const;
 
 export async function workSave(ctx: BrainContext, input: WorkSaveInput): Promise<WorkSaveOutput> {
@@ -1355,7 +1646,15 @@ export async function workSave(ctx: BrainContext, input: WorkSaveInput): Promise
     record = task;
     const read = await existingNoteApproved(ctx, task.note.path, null);
     const title = displayTitle(read.note.frontmatter, read.path);
-    const files = await planFiles(ctx, task.location.dir, inputs, { action: 'update', noteType: 'task', title });
+    // o que um `undo` de `work_close` deixou no arquivo morto volta antes, e entra nesta gravação
+    await restoreOrphans(ctx, task.location);
+    const files = await planFiles(
+      ctx,
+      task.location.dir,
+      inputs,
+      { action: 'update', noteType: 'task', title },
+      { relist: (listing) => rewriteListing(ctx, read.diskPath, listing) },
+    );
     plan = files;
     const body = updatedBody(read.note.body, {
       state,
@@ -1394,10 +1693,7 @@ export async function workSave(ctx: BrainContext, input: WorkSaveInput): Promise
     { task: task.note.id, scope: task.note.scope, op: out.changed ? out.op : null },
     now,
   );
-  const skippedNote =
-    files.skipped.length === 0
-      ? ''
-      : ` ${files.skipped.length === 1 ? 'Um arquivo ficou' : `${files.skipped.length} arquivos ficaram`} fora do commit (veja files_skipped): só no disco desta máquina.`;
+  const skippedNote = skippedText(files.skipped);
   return {
     op: out.op,
     commit: out.commit,
@@ -1444,7 +1740,14 @@ export async function workClose(ctx: BrainContext, input: WorkCloseInput): Promi
     record = task;
     const read = await existingNoteApproved(ctx, task.note.path, null);
     const title = displayTitle(read.note.frontmatter, read.path);
-    const files = await planFiles(ctx, task.location.dir, [], { action: 'archive', noteType: 'task', title });
+    await restoreOrphans(ctx, task.location);
+    const files = await planFiles(
+      ctx,
+      task.location.dir,
+      [],
+      { action: 'archive', noteType: 'task', title },
+      { closing: true },
+    );
     plan = files;
     const body = updatedBody(read.note.body, {
       state,
@@ -1463,23 +1766,50 @@ export async function workClose(ctx: BrainContext, input: WorkCloseInput): Promi
     // um arquivo que não passou na guarda nunca entra no lugar novo: o conteúdo do disco é justamente o recusado
     const refused = new Set(files.skipped.map((item) => item.path));
     const moved = new Set<string>([...tracked, ...files.committed]);
-    const paths: string[] = [];
+    let paths: string[] = [];
+    /** Impressão de cada arquivo que vai para o lugar novo, conferida aqui (o `rename` mantém tamanho, hora e inode). */
+    const stamps = new Map<string, FileStampLite>();
     for (const path of [...moved].sort()) {
       const target = `${toDir}${path.slice(fromDir.length)}`;
       if (tracked.has(path)) paths.push(path);
       if (refused.has(path)) continue;
-      const exists = (await lstat(absolute(ctx, path)).catch(() => null)) !== null;
-      if (exists) paths.push(target);
+      const stamp = await stampOf(absolute(ctx, path));
+      if (stamp !== null) {
+        paths.push(target);
+        stamps.set(target, stamp);
+      }
     }
-    // os arquivos que estão fora do git (grandes, com segredo, ignorados) continuam fora no lugar novo
-    const ignored = await ignoredFiles(ctx, `${fromDir}/${WORK_FILES_DIR}`);
+    // os arquivos que estão fora do git (grandes, com segredo, ignorados) continuam fora no lugar novo; os que o
+    // Cabeção tinha posto no exclude e agora passam na guarda vão para o git
+    const committedNow = new Set(files.committed);
+    const ignored = (await ignoredFiles(ctx, `${fromDir}/${WORK_FILES_DIR}`)).filter((path) => !committedNow.has(path));
     const keepOut = [...new Set([...ignored, ...refused])].map((path) => `${toDir}${path.slice(fromDir.length)}`);
+    const line = `archive: ${fromDir}/${WORK_FILES_DIR} → ${toDir}/${WORK_FILES_DIR}`;
     const filesStep: PreparedFiles = {
       paths,
-      lines: paths.length === 0 ? [] : [`archive: ${fromDir}/${WORK_FILES_DIR} → ${toDir}/${WORK_FILES_DIR}`],
+      lines: paths.length === 0 ? [] : [line],
       summary: { action: 'archive', noteType: 'task', title },
       apply: async () => {
         if (keepOut.length > 0) await excludeLocally(ctx.root, keepOut);
+      },
+      beforeCommit: async () => {
+        // no lugar novo, cada arquivo tem de ser o que foi conferido, e nenhuma regra do usuário pode ignorá-lo
+        const dropped = new Set<string>();
+        for (const [target, stamp] of stamps) {
+          if (!sameStamp(stamp, await stampOf(absolute(ctx, target)))) dropped.add(target);
+        }
+        for (const [target] of await ignoredAdds(
+          ctx,
+          [...stamps.keys()].filter((target) => !dropped.has(target)),
+        )) {
+          dropped.add(target);
+        }
+        if (dropped.size === 0) return undefined;
+        paths = paths.filter((path) => !dropped.has(path));
+        files.listing = files.listing.filter((file) => !dropped.has(`${toDir}/${file.name}`));
+        files.committed = files.committed.filter((path) => !dropped.has(`${toDir}${path.slice(fromDir.length)}`));
+        await rewriteListing(ctx, toPath, files.listing);
+        return { paths, lines: paths.length === 0 ? [] : [line] };
       },
       rollback: async () => {
         const back = await lstat(absolute(ctx, fromDir)).catch(() => null);
@@ -1572,8 +1902,19 @@ export async function workList(ctx: BrainContext, input: WorkListInput = {}): Pr
 // ---------------------------------------------------------------------------------------------------------------
 // workPrune
 
-/** Tarefas fechadas cujo prazo dos arquivos passou e que ainda têm a pasta `files/` (no disco ou no git). */
-async function pruneCandidates(ctx: BrainContext): Promise<{ record: TaskRecord; tracked: Set<string> }[]> {
+interface PruneCandidate {
+  readonly record: TaskRecord;
+  readonly tracked: Set<string>;
+}
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 300);
+
+/**
+ * Tarefas fechadas cujo prazo dos arquivos passou e que ainda têm a pasta `files/` (no disco ou no git). Uma tarefa
+ * cuja pasta não dá para apagar com segurança (link simbólico no caminho, pasta que não é pasta) vai para `skipped`,
+ * e as outras seguem.
+ */
+async function pruneCandidates(ctx: BrainContext, skipped: Map<string, string>): Promise<PruneCandidate[]> {
   const day = localDate(ctx.now());
   const records = await withFreshIndex(ctx, () =>
     taskRecords(ctx, true).filter(
@@ -1581,53 +1922,138 @@ async function pruneCandidates(ctx: BrainContext): Promise<{ record: TaskRecord;
         record.location.archived && record.note.expiresAt !== null && record.note.expiresAt.slice(0, 10) <= day,
     ),
   );
-  const out: { record: TaskRecord; tracked: Set<string> }[] = [];
+  const out: PruneCandidate[] = [];
   for (const record of records.sort((a, b) => (a.note.path < b.note.path ? -1 : 1))) {
     const filesDir = `${record.location.dir}/${WORK_FILES_DIR}`;
     // sem a pasta no disco não há o que apagar (um arquivo rastreado e apagado à mão sai pelo sync, como toda edição
     // de fora): assim uma tarefa já limpa custa um `lstat`, e não um processo do git, a cada sync
-    if ((await lstat(absolute(ctx, filesDir)).catch(() => null)) === null) continue;
+    const info = await lstat(absolute(ctx, filesDir)).catch(() => null);
+    if (info === null) continue;
+    try {
+      // nunca através de link simbólico (nem a própria pasta `files/`)
+      await resolveVaultPath(ctx.root, filesDir, { write: true });
+      if (!info.isDirectory()) throw new Error(`${filesDir} não é uma pasta`);
+    } catch (error) {
+      skipped.set(filesDir, reasonOf(error));
+      continue;
+    }
     out.push({ record, tracked: await trackedFiles(ctx, filesDir) });
   }
   return out;
 }
 
+/** A tarefa aberta do projeto a que um órfão do arquivo morto pertence (mesmo slug, ou `<slug>-<n>`), se houver. */
+function ownerOf(open: readonly TaskRecord[], orphan: string): TaskRecord | undefined {
+  const [, , project = '', name = ''] = orphan.split('/');
+  const key = name.toLowerCase();
+  const inProject = open.filter((record) => sameName(record.location.project, project));
+  return (
+    inProject.find((record) => record.location.task.toLowerCase() === key) ??
+    inProject.find(
+      (record) =>
+        key.startsWith(`${record.location.task.toLowerCase()}-`) &&
+        /^\d+$/.test(key.slice(record.location.task.length + 1)),
+    )
+  );
+}
+
+/**
+ * Os órfãos do arquivo morto (pastas `files/` sem nota ao lado, o que sobra de um `undo` de `work_close`): os que casam
+ * com uma tarefa aberta voltam para ela; os outros são apagados do disco (só têm arquivos fora do git). Um órfão com
+ * arquivo no git, ou com link simbólico no caminho, fica e vai para `skipped`. Já sob a trava das escritas.
+ */
+async function pruneOrphans(ctx: BrainContext, skipped: Map<string, string>): Promise<string[]> {
+  const orphans = await orphanDirs(ctx);
+  if (orphans.length === 0) return [];
+  const open = await withFreshIndex(ctx, () => taskRecords(ctx));
+  const removed: string[] = [];
+  for (const orphan of orphans) {
+    const filesDir = `${orphan}/${WORK_FILES_DIR}`;
+    try {
+      const target = await resolveVaultPath(ctx.root, filesDir, { write: true });
+      const info = await lstat(target);
+      if (!info.isDirectory()) throw new Error(`${filesDir} não é uma pasta`);
+      if ((await trackedFiles(ctx, filesDir)).size > 0) {
+        throw new Error(`${filesDir} tem arquivos no git; não é sobra de um undo, e fica como está`);
+      }
+      const owner = ownerOf(open, orphan);
+      if (owner !== undefined) {
+        await restoreOrphan(ctx, orphan, owner.location.dir);
+        if ((await lstat(target).catch(() => null)) === null) continue;
+        throw new Error(`parte de ${filesDir} não voltou para ${owner.location.dir} (o nome já existe lá)`);
+      }
+      await rm(target, { recursive: true, force: true });
+      await removeEmptyDirs(ctx, orphan, WORK_ARCHIVE_DIR);
+      removed.push(filesDir);
+    } catch (error) {
+      skipped.set(filesDir, reasonOf(error));
+    }
+  }
+  return removed;
+}
+
 export async function workPrune(ctx: BrainContext, input: WorkPruneInput = {}): Promise<WorkPruneOutput> {
   const options: WorkPruneInput = input ?? {};
   if (typeof options !== 'object' || Array.isArray(options)) throw invalid('work_prune recebe um objeto');
-  if ((await pruneCandidates(ctx)).length === 0) return { op: null, commit: null, pruned: [] };
+  const skipped = new Map<string, string>();
+  // de passagem, sob a trava das escritas: os órfãos do arquivo morto e os padrões do Cabeção no exclude cujo arquivo
+  // não existe mais
+  const orphans = await withWriteLock(ctx, async () => {
+    const removed = await pruneOrphans(ctx, skipped);
+    await pruneLocalExcludes(ctx.root).catch(() => undefined);
+    return removed;
+  });
+  const result = (op: string | null, commit: string | null, pruned: WorkPruneOutput['pruned']): WorkPruneOutput => ({
+    op,
+    commit,
+    pruned,
+    orphans,
+    skipped: [...skipped].map(([path, reason]) => ({ path, reason })).sort((a, b) => (a.path < b.path ? -1 : 1)),
+  });
+  if ((await pruneCandidates(ctx, skipped)).length === 0) return result(null, null, []);
   const now = ctx.now();
   const day = localDate(now);
-  let pruned: { record: TaskRecord; tracked: Set<string> }[] = [];
+  let pruned: PruneCandidate[] = [];
+  let empty = false;
   const out = await executeBatch(ctx, options.session_handle, async (config) => {
-    pruned = await pruneCandidates(ctx);
     const steps: Prepared[] = [];
-    for (const { record } of pruned) {
-      const read = await existingNoteApproved(ctx, record.note.path, null);
-      const body = updatedBody(read.note.body, {
-        files: [
-          `- (apagados da árvore em ${day}, ${WORK_FILES_TTL_DAYS} dias depois do fechamento; continuam no histórico do git)`,
-        ],
-      });
-      steps.push({
-        target: { path: read.path, diskPath: read.diskPath },
-        checks: [{ where: 'content', field: null, text: body }],
-        warnings: [],
-        apply: () => updateNote(ctx.root, read.diskPath, { body }, { config, now, ifUnchangedSince: read.stamp }),
-      });
+    const ready: PruneCandidate[] = [];
+    // tarefa por tarefa: a que não dá para preparar fica de fora (e relatada), e as outras são limpas
+    for (const candidate of await pruneCandidates(ctx, skipped)) {
+      const filesDir = `${candidate.record.location.dir}/${WORK_FILES_DIR}`;
+      try {
+        const read = await existingNoteApproved(ctx, candidate.record.note.path, null);
+        const body = updatedBody(read.note.body, {
+          files: [
+            `- (apagados da árvore em ${day}, ${WORK_FILES_TTL_DAYS} dias depois do fechamento; continuam no histórico do git)`,
+          ],
+        });
+        steps.push({
+          target: { path: read.path, diskPath: read.diskPath },
+          checks: [{ where: 'content', field: null, text: body }],
+          warnings: [],
+          apply: () => updateNote(ctx.root, read.diskPath, { body }, { config, now, ifUnchangedSince: read.stamp }),
+        });
+        ready.push(candidate);
+      } catch (error) {
+        skipped.set(filesDir, reasonOf(error));
+      }
     }
-    const paths = pruned.flatMap(({ tracked }) => [...tracked]).sort();
-    const dirs = pruned.map(({ record }) => `${record.location.dir}/${WORK_FILES_DIR}`);
+    pruned = ready;
+    empty = steps.length === 0;
+    if (empty) return { steps };
+    const paths = ready.flatMap(({ tracked }) => [...tracked]).sort();
+    const dirs = ready.map(({ record }) => `${record.location.dir}/${WORK_FILES_DIR}`);
     const files: PreparedFiles = {
       paths,
-      lines: pruned.map(
+      lines: ready.map(
         ({ record, tracked }) =>
           `delete: ${record.location.dir}/${WORK_FILES_DIR} (${tracked.size} ${tracked.size === 1 ? 'arquivo' : 'arquivos'})`,
       ),
       summary: {
         action: 'update',
         noteType: 'task',
-        title: `arquivos de ${pruned.length} tarefa(s) fechada(s) apagados`,
+        title: `arquivos de ${ready.length} tarefa(s) fechada(s) apagados`,
       },
       apply: async () => {
         for (const dir of dirs)
@@ -1643,14 +2069,19 @@ export async function workPrune(ctx: BrainContext, input: WorkPruneInput = {}): 
       },
     };
     return { steps, files };
+  }).catch((error: unknown) => {
+    // nenhuma tarefa ficou para limpar (todas puladas): nada a gravar
+    if (empty) return null;
+    throw error;
   });
-  return {
-    op: out.changed ? out.op : null,
-    commit: out.commit,
-    pruned: pruned.map(({ record, tracked }) => ({
+  if (out === null) return result(null, null, []);
+  return result(
+    out.changed ? out.op : null,
+    out.commit,
+    pruned.map(({ record, tracked }) => ({
       task: refOf(record),
       path: `${record.location.dir}/${WORK_FILES_DIR}`,
       files: tracked.size,
     })),
-  };
+  );
 }

@@ -36,6 +36,15 @@ export function syncExitCode(output: Pick<SyncOutput, 'status' | 'remote'>): num
   }
 }
 
+/** Por que um arquivo temporário de tarefa ficou fora do git, na saída de texto. */
+const EXCLUDED_TEXT: Readonly<Record<SyncOutput['excluded'][number]['reason'], string>> = {
+  too_large: 'grande demais',
+  secret: 'possível segredo',
+  instruction_file: 'nome de arquivo de instrução de cliente de IA',
+  binary: 'binário que não é mídia',
+  invalid_name: 'caractere de controle no nome',
+};
+
 /** A saída do `cabecao sync`: a do núcleo e, quando a limpeza da área de trabalho apagou algo, o que ela apagou. */
 export type CliSyncOutput = SyncOutput & { readonly pruned?: WorkPruneOutput['pruned'] };
 
@@ -115,9 +124,8 @@ export function syncText(output: CliSyncOutput, upgrade?: string): string {
   if (excluded.length > 0) {
     lines.push('Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):');
     for (const item of excluded) {
-      lines.push(
-        `  ${item.path}: ${item.reason === 'too_large' ? 'grande demais' : 'possível segredo'} (${item.detail})`,
-      );
+      // um caractere de controle no nome aparece escapado (`\n`), nunca como quebra de linha
+      lines.push(`  ${JSON.stringify(item.path).slice(1, -1)}: ${EXCLUDED_TEXT[item.reason]} (${item.detail})`);
     }
   }
   if (output.secrets.length > 0) {

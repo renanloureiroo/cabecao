@@ -21,6 +21,7 @@ export { classifyGitError, GitError, GitStateError, redactCredentials } from './
 export type {
   CommitOptions,
   DefaultRemoteBranchOptions,
+  IgnoreMatch,
   RestorePoint,
   StatusEntry,
   StatusOptions,
@@ -36,11 +37,18 @@ export {
   excludeLocally,
   findCommitsByTrailer,
   headSha,
+  ignoredBy,
+  isLocalExcludeLine,
   isRepo,
+  LOCAL_EXCLUDE_BEGIN,
+  LOCAL_EXCLUDE_END,
+  localExcludes,
+  pruneLocalExcludes,
   RESTORE_TAG_PREFIX,
   restorePointName,
   revertCommits,
   statusPorcelain,
+  unexcludeLocally,
 } from './ops.ts';
 export type { GitOpOptions, GitResult, GitVersion, RunGitOptions } from './run.ts';
 export {

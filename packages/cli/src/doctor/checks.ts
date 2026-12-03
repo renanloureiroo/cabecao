@@ -155,7 +155,12 @@ export interface DoctorFacts {
 export type HooksFact =
   | {
       kind: 'read';
-      clients: readonly ({ id: HookInstallClientId; label: string } & HookFileState)[];
+      clients: readonly ({
+        id: HookInstallClientId;
+        label: string;
+        /** As CLIs apontadas pelos hooks que não aceitam o comando gravado (`hook --client <id>`), com o motivo. */
+        broken?: readonly string[];
+      } & HookFileState)[];
       /** O plugin do Cabeção está ligado no Claude Code (ele já traz os hooks). */
       pluginActive: boolean;
     }
@@ -758,6 +763,17 @@ export const checkHooks: Check = (facts) => {
       message:
         'o plugin do Cabeção está ligado no Claude Code E há hooks do Cabeção no settings.json: cada hook roda em dobro',
       fix: 'Fique com o plugin: "cabecao install-hooks --remove claude-code" tira os do settings.json.',
+      items,
+    };
+  }
+  const broken = installed.filter((client) => (client.broken ?? []).length > 0);
+  if (broken.length > 0) {
+    return {
+      id: 'hooks',
+      title,
+      status: 'warn',
+      message: `os hooks rodam uma CLI do Cabeção que não aceita o comando gravado (${broken.flatMap((client) => client.broken ?? []).join('; ')}). No Claude Code, o comando que falha com o código 2 bloqueia o pedido ou a parada; nos outros clientes a linha gravada termina em "|| exit 0", mas a cobrança some. Acontece quando a instalação global é rebaixada para uma versão anterior aos hooks`,
+      fix: `Rode "cabecao install-hooks ${broken.map((client) => client.id).join(' ')}" com a versão atual (ou atualize o Cabeção).`,
       items,
     };
   }

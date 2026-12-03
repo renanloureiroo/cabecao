@@ -829,6 +829,13 @@ export interface PreparedFiles {
   readonly summary: CommitChange;
   /** Grava ou apaga no disco o que ainda falta; roda antes dos passos, já sob a trava. */
   apply?(): Promise<void>;
+  /**
+   * Roda imediatamente antes do commit (depois dos passos, do banco e do catálogo): confere que cada arquivo ainda é
+   * o que foi conferido por quem preparou (outro processo pode ter escrito nele no meio). Devolve os caminhos e as
+   * linhas que ficam no commit quando algum saiu (quem prepara já acertou o resto, como a lista da nota), ou
+   * `undefined` quando nada mudou.
+   */
+  beforeCommit?(): Promise<{ readonly paths: readonly string[]; readonly lines: readonly string[] } | undefined>;
   /** Desfaz o que `apply` e os passos fizeram fora das notas, quando a operação falha. Nunca lança. */
   rollback?(): Promise<void>;
 }
@@ -1088,15 +1095,16 @@ export async function executeBatchLocked(
     const result = results[i];
     return result === undefined || !result.changed ? null : (step.change?.(result) ?? toCommitChange(result));
   });
-  const filePaths = files?.paths ?? [];
+  let filePaths = files?.paths ?? [];
+  let fileLines = files?.lines ?? [];
   // só arquivos mudaram: a linha-resumo abre o commit (e vai para o diário), para a operação ter uma ação
   const lines =
     noteLines.every((line) => line === null) && filePaths.length > 0 && files !== undefined
       ? [files.summary]
       : noteLines;
-  const changes = [
+  let changes = [
     ...lines.filter((line): line is CommitChange => line !== null).map(formatChangeLine),
-    ...(filePaths.length > 0 ? (files?.lines ?? []) : []),
+    ...(filePaths.length > 0 ? fileLines : []),
   ];
   if (changes.length === 0) return { op, commit: null, results, changed: false, warnings, changes, approval };
 
@@ -1117,6 +1125,17 @@ export async function executeBatchLocked(
       });
     }
     await fault(ctx, 'cataloged');
+    // 4b. Os arquivos soltos (os de `files/` de uma tarefa) ainda são o que foi conferido? O que mudou no meio sai
+    // deste commit: o que vai para o git é sempre o que passou pela guarda.
+    const narrowed = await files?.beforeCommit?.();
+    if (narrowed !== undefined) {
+      filePaths = narrowed.paths;
+      fileLines = narrowed.lines;
+      changes = [
+        ...lines.filter((line): line is CommitChange => line !== null).map(formatChangeLine),
+        ...(filePaths.length > 0 ? fileLines : []),
+      ];
+    }
     // 5. Um commit com as notas, o catálogo e o diário.
     const paths = [
       ...new Set([
@@ -1131,10 +1150,7 @@ export async function executeBatchLocked(
     const header = batch.header?.trim();
     const body: (string | CommitChange)[] =
       header === undefined || header === ''
-        ? [
-            ...lines.filter((line): line is CommitChange => line !== null),
-            ...(filePaths.length > 0 ? (files?.lines ?? []) : []),
-          ]
+        ? [...lines.filter((line): line is CommitChange => line !== null), ...(filePaths.length > 0 ? fileLines : [])]
         : [header, ...changes.map((line) => `- ${line}`)];
     if (approval !== null && ctx.actor === 'agent') body.push(approvedLine(approval));
     const message = await commitMessage(ctx, {

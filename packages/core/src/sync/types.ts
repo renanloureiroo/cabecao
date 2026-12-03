@@ -82,11 +82,16 @@ export interface SyncConflict {
   readonly reason?: string;
 }
 
-/** Um arquivo temporário de tarefa que o sync deixou fora do git. */
+/**
+ * Um arquivo temporário de tarefa que o sync deixou fora do git: a mesma guarda do `work_save`
+ * (`sync/work-guard.ts`). `invalid_name`: caractere de controle no nome; `instruction_file`: nome de arquivo de
+ * instrução de cliente de IA; `too_large`: acima do limite; `binary`: binário que o scanner não lê e que não é mídia;
+ * `secret`: possível segredo.
+ */
 export interface SyncExcluded {
   readonly path: string;
-  readonly reason: 'too_large' | 'secret';
-  /** Tamanho ou regra e linha do achado; o segredo nunca aparece. */
+  readonly reason: 'too_large' | 'secret' | 'instruction_file' | 'binary' | 'invalid_name';
+  /** Tamanho, regra e linha do achado, formato do binário...; o segredo nunca aparece. */
   readonly detail: string;
 }
 

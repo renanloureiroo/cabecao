@@ -5,7 +5,10 @@
 //
 // Cada hook roda `cabecao hook <evento> --client <id> --brain <pasta>`, pelo Node e pelo arquivo do bin numa instalação
 // estável (o mesmo critério do `install-client`) ou pelo `npx` com a versão fixada. Só as entradas do Cabeção são
-// tocadas (`install-hooks/edit.ts`).
+// tocadas (`install-hooks/edit.ts`): a instalação troca as do MESMO cérebro (as de outro cérebro ficam), e o
+// `--remove` tira TODAS as do Cabeção do cliente, de qualquer cérebro (como o `uninstall`); ele não pede cérebro.
+// Nos clientes em que o comando é uma linha de shell, um caminho que não dá para citar com segurança naquele shell
+// (`%` no cmd.exe, aspas duplas no PowerShell...) recusa só aquele cliente, com o motivo.
 import { homeDir, resolveBrain } from '../brain.ts';
 import { CliError, UsageError } from '../errors.ts';
 import { CLIENT_IDS, CLIENTS, isClientId, type Location } from '../install-client/clients.ts';
@@ -26,6 +29,7 @@ import {
   HOOK_TARGETS,
   isHookInstallClient,
   NO_HOOKS,
+  UnquotableArgError,
 } from '../install-hooks/targets.ts';
 import { didYouMean } from '../suggest.ts';
 import { displayPath } from '../text.ts';
@@ -147,6 +151,7 @@ export async function run(ctx: CommandContext): Promise<CommandResult> {
   const plugin = await claudePlugin(location);
 
   if (remove) {
+    // todas as entradas do Cabeção, de qualquer cérebro
     const reports: HookClientReport[] = [];
     for (const id of ids) {
       const target = HOOK_TARGETS[id];
@@ -177,13 +182,25 @@ export async function run(ctx: CommandContext): Promise<CommandResult> {
 
   const brain = await resolveBrain(ctx);
   const { chosen } = await hookLaunches(ctx, ctx.values.npx === true);
-  const plans: Plan[] = ids.map((id) => {
+  // um caminho que não dá para escrever com segurança no shell de um cliente: aquele cliente fica de fora, com o motivo
+  const refused: HookClientReport[] = [];
+  const plans: Plan[] = ids.flatMap((id) => {
     const target = HOOK_TARGETS[id];
-    return { target, path: target.file(location), desired: desiredHooks(target, chosen, brain, ctx.platform) };
+    const path = target.file(location);
+    try {
+      return [{ target, path, desired: desiredHooks(target, chosen, brain, ctx.platform) }];
+    } catch (error) {
+      if (!(error instanceof UnquotableArgError)) throw error;
+      ctx.stderr.write(`cabecao: ${target.label}: ${error.message}\n`);
+      if (error.hint !== undefined) ctx.stderr.write(`${error.hint}\n`);
+      refused.push({ ...base(target, path), status: 'failed', reason: error.message });
+      return [];
+    }
   });
 
   if (print) {
     return {
+      code: refused.length > 0 ? 1 : 0,
       data: {
         action: 'print',
         brain,
@@ -197,13 +214,14 @@ export async function run(ctx: CommandContext): Promise<CommandResult> {
           uncovered: target.uncovered,
           manual: target.manual,
         })),
+        ...(refused.length > 0 ? { refused } : {}),
       },
-      text: printText(plans, home, plugin),
+      text: [printText(plans, home, plugin), ...refused.map((report) => blockText(report, home))].join('\n'),
     };
   }
 
   if (!(await isDirectory(brain))) ctx.stderr.write(`cabecao: aviso: a pasta do cérebro ainda não existe: ${brain}\n`);
-  const reports: HookClientReport[] = [];
+  const reports: HookClientReport[] = [...refused];
   for (const plan of plans) {
     if (plan.target.id === 'claude-code' && pluginActive(plugin)) {
       const state = await readHookState(plan.target, plan.path, []);

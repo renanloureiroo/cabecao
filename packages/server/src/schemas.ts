@@ -379,7 +379,13 @@ export const syncOutput = z.object({
     }),
   ),
   excluded: z
-    .array(z.object({ path: z.string(), reason: z.enum(['too_large', 'secret']), detail: z.string() }))
+    .array(
+      z.object({
+        path: z.string(),
+        reason: z.enum(['too_large', 'secret', 'instruction_file', 'binary', 'invalid_name']),
+        detail: z.string(),
+      }),
+    )
     .exactOptional(),
   // só pela CLI (`cabecao sync`, que a tool usa em outro processo): os arquivos de tarefas fechadas apagados antes
   pruned: z

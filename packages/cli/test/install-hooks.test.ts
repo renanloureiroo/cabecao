@@ -201,7 +201,7 @@ describe('install-hooks: instalar', () => {
     );
   });
 
-  it('rodar duas vezes não duplica nada; trocar de cérebro troca só as entradas do Cabeção, no lugar', async () => {
+  it('rodar duas vezes não duplica nada; outro cérebro acrescenta as dele e as do primeiro ficam', async () => {
     const path = fileOf('gemini');
     await put(
       path,
@@ -242,12 +242,12 @@ describe('install-hooks: instalar', () => {
       binPath: box.bin,
       ...HUMAN,
     });
-    expect(moved.stdout).toContain('hooks atualizados');
+    expect(moved.stdout).toContain('hooks instalados');
     const updated = await readJson(path);
     expect(commandsOf(updated, 'AfterAgent')[0]).toBe('./meu-hook.sh');
-    expect(commandsOf(updated, 'AfterAgent')[1]).toContain(other);
-    expect(commandsOf(updated, 'AfterAgent')).toHaveLength(2);
-    expect(JSON.stringify(updated)).not.toContain(box.brain);
+    expect(commandsOf(updated, 'AfterAgent')[1]).toContain(box.brain);
+    expect(commandsOf(updated, 'AfterAgent')[2]).toContain(other);
+    expect(commandsOf(updated, 'AfterAgent')).toHaveLength(3);
   });
 
   it('Cursor: acrescenta "version": 1 e entradas sem o nível do matcher; recusa outra versão do formato', async () => {
@@ -413,10 +413,16 @@ describe('install-hooks: estado para o doctor', () => {
     expect(isCabecaoHookCommand('echo hook stop --client x')).toBe(false);
   });
 
-  it('as aspas de cada shell', () => {
-    expect(shellCommand(['/n/node', "/a b/it's.mjs", 'hook'], 'posix')).toBe("/n/node '/a b/it'\\''s.mjs' hook");
-    expect(shellCommand(['C:\\Program Files\\node.exe', 'x'], 'cmd')).toBe('"C:\\Program Files\\node.exe" x');
-    expect(shellCommand(['C:\\Program Files\\node.exe', 'x'], 'powershell')).toBe('& "C:\\Program Files\\node.exe" x');
+  it('as aspas de cada shell, e a linha que vira saída 0 em qualquer falha', () => {
+    expect(shellCommand(['/n/node', "/a b/it's.mjs", 'hook'], 'posix')).toBe(
+      "/n/node '/a b/it'\\''s.mjs' hook || exit 0",
+    );
+    expect(shellCommand(['C:\\Program Files\\node.exe', 'x'], 'cmd')).toBe(
+      '"C:\\Program Files\\node.exe" x || exit /b 0',
+    );
+    expect(shellCommand(['C:\\Program Files\\node.exe', 'x'], 'powershell')).toBe(
+      "& 'C:\\Program Files\\node.exe' 'x'; exit 0",
+    );
   });
 });
 
