@@ -108,6 +108,11 @@ export interface CliIo {
 export interface StdinLimits {
   maxBytes: number;
   timeoutMs: number;
+  /**
+   * Só o começo: devolve os primeiros `maxBytes` bytes (ou tudo, se a entrada for menor) e para de ler, em vez de
+   * devolver `null` acima do teto. É o que o hook de ação usa: ele precisa só do id da sessão, que vem no começo.
+   */
+  prefix?: boolean;
 }
 
 /** Opção de linha de comando: a configuração do `parseArgs` mais o texto que aparece na ajuda. */

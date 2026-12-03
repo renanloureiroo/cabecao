@@ -24,6 +24,10 @@ export interface AccessSpec {
 export const COMMAND_ACCESS: Readonly<Record<string, AccessSpec>> = {
   // memória
   recall: { access: 'memory', why: 'lê o briefing; o --hook roda sem terminal no início de sessão' },
+  hook: {
+    access: 'memory',
+    why: 'roda sem terminal pelos hooks do cliente de IA; só lê o cérebro e grava o estado local da sessão, fora do git',
+  },
   search: { access: 'memory', why: 'só lê' },
   read: { access: 'memory', why: 'só lê (espelha a tool read)' },
   graph: { access: 'memory', why: 'só lê' },
@@ -34,6 +38,11 @@ export const COMMAND_ACCESS: Readonly<Record<string, AccessSpec>> = {
   patch: { access: 'memory', why: 'altera nota (espelha patch_page); regra, controle e raw/ só com confirmação' },
   relate: { access: 'memory', why: 'acrescenta relação (espelha relate)' },
   handoff: { access: 'memory', why: 'passagem de bastão (espelha handoff_save)' },
+  work: {
+    access: 'memory',
+    why: 'área de trabalho (espelha work_start, work_save e work_close; list só lê); prune é administração',
+    subcommands: { prune: 'admin' },
+  },
   ingest: { access: 'memory', why: 'registra fonte em raw/; agente só lê arquivo de dentro do cérebro' },
   forget: { access: 'memory', why: 'arquiva; agente só com o confirm_token, humano confirma no terminal' },
   consolidate: {
@@ -72,6 +81,10 @@ export const COMMAND_ACCESS: Readonly<Record<string, AccessSpec>> = {
     why: '--dry-run só mostra; remover pede confirmação, que só o usuário dá no terminal (sem ela, recusa com o código 4)',
   },
   // só do humano no terminal
+  'install-hooks': {
+    access: 'human',
+    why: 'grava comandos que os clientes de IA rodam sozinhos a cada sessão (hooks); só o usuário decide instalá-los',
+  },
   embeddings: {
     access: 'human',
     why: 'instala o runtime, baixa modelo e muda o .cabecao.json; status só lê',

@@ -76,7 +76,7 @@ $ cabecao search "testes pagamento"
 
 - **Your data, in your format.** Markdown in a git repository you control. It opens in Obsidian or any editor, and stays yours if you stop using Cabeção.
 - **Any host.** GitHub, GitLab, Bitbucket, Gitea, your own server, or just your machine. Only git, no provider API.
-- **Memory across sessions and machines.** What you teach in one conversation comes back in the next, in any MCP client.
+- **Memory across sessions and machines.** What you teach in one conversation comes back in the next, in any MCP client. The work in progress of a task lives in its own work area, which another session or another agent picks up where it stopped.
 - **Everything is reversible.** Every write is an identified commit; `cabecao undo` reverts one operation or a whole agent session.
 - **Agents with limits.** Rules and instruction files only change with your explicit, confirmed request; secrets never get in; and every agent commit carries its mark.
 - **Maintenance with nobody watching.** `cabecao consolidate --run` calls Claude Code or Codex to consolidate the memory, with only Cabeção's tools, and undoes whatever is left half done.
@@ -103,7 +103,13 @@ In agents with a shell, the Cabeção **skills** teach the agent to use the brai
 cabecao install-skills
 ```
 
-In Claude Code, the plugin brings everything together (bundled server, briefing at session start, sync at the end, and the skills): `/plugin marketplace add renanloureiroo/cabecao` and `/plugin install cabecao@cabecao`.
+The **hooks** make the client prompt the agent: the brain's briefing at session start, a search in the brain on every request, and a checkpoint that asks to save the work before stopping. The agent is the one that saves; the prompt hook uses the request text only to search and does not save it, and no hook reads the conversation transcript. In Codex, Cursor and Gemini CLI, each with what the client allows:
+
+```bash
+cabecao install-hooks
+```
+
+In Claude Code, the plugin brings everything together (bundled server, the hooks, sync at the end, and the skills): `/plugin marketplace add renanloureiroo/cabecao` and `/plugin install cabecao@cabecao`.
 
 ## Features
 
@@ -111,8 +117,10 @@ In Claude Code, the plugin brings everything together (bundled server, briefing 
 - `sync` that never loses data: a conflict copy instead of an overwrite; automatic sync with `schedule`
 - Keyword search and, optionally, search by meaning with a local model; validity over time (`--as-of`)
 - Graph: wikilinks, typed relations, facts and unlinked mentions
-- MCP server with 17 tools, Claude Code plugin, Claude Desktop `.mcpb` package and skills for agents with a shell
+- MCP server with 20 tools, Claude Code plugin, Claude Desktop `.mcpb` package and skills for agents with a shell
 - Memory with a lifecycle: handoff, resolved duplicates, `lint`, `consolidate` (also with an agent on its own), `forget`
+- Work area per project and task (`work_start`, `work_save`, `work_close`, `cabecao work`): state, next step, findings, journal and temporary files in git, with a size limit and the secret scanner
+- Checkpoint hooks in Claude Code (plugin), Codex, Cursor and Gemini CLI (`install-hooks`)
 - `undo` per operation or session; secret scanner; rules only with your explicit request
 - Obsidian with one command (`obsidian setup`); `upgrade` and `uninstall`
 - Answers with checked citations (`ask`), optional: off by default, from the provider you turn on in the terminal

@@ -26,7 +26,7 @@ O que o comando faz:
 | Arquivo | O que recebe |
 | --- | --- |
 | `.obsidian/app.json` | Wikilinks (`useMarkdownLinks: false`) com o caminho mais curto, links atualizados ao renomear, anexos em `raw/assets` e `memory/_archive/` fora da busca e do grafo |
-| `.obsidian/graph.json` | Um grupo de cor por tipo de nota e pela pasta dele (regras, fatos, decisões, conceitos, entidades, fontes, sínteses, memórias práticas, episódios e handoffs, fontes brutas, arquivo morto) e, num arquivo novo, `dashboards/` fora do grafo |
+| `.obsidian/graph.json` | Um grupo de cor por tipo de nota e pela pasta dele (regras, fatos, decisões, conceitos, entidades, fontes, sínteses, memórias práticas, episódios e handoffs, tarefas em andamento da área de trabalho, fontes brutas, arquivo morto) e, num arquivo novo, `dashboards/` fora do grafo |
 | `.obsidian/types.json` | Datas como data (`created`, `updated`, `confirmed`, `valid_from`, `valid_until`, `expires_at`, `published`), relações e `sources` como lista, e os campos de texto do Cabeção como texto |
 | `dashboards/*.base` | Cinco painéis (veja abaixo) |
 | `dashboards/cabecao-web-clipper.json` | O modelo do Web Clipper, para você importar na extensão |
@@ -125,7 +125,7 @@ A pasta `.obsidian/` e a `dashboards/` vão para o remoto no próximo `cabecao s
 
 ## O grafo
 
-Abra com `Ctrl/Cmd + G`. As cores seguem o tipo da nota e, para as notas sem `type` (um vault adotado), a pasta. O arquivo morto (`memory/_archive/`) fica cinza-escuro e fora do grafo.
+Abra com `Ctrl/Cmd + G`. As cores seguem o tipo da nota e, para as notas sem `type` (um vault adotado), a pasta. O arquivo morto (`memory/_archive/`) fica cinza-escuro e fora do grafo. As tarefas fechadas (`work/_archive/`) ficam com a cor do arquivo morto.
 
 As relações do frontmatter (`uses: ["[[SQS]]"]`) viram arestas no grafo e backlinks, como qualquer link. O grafo do Obsidian não mostra o **tipo** da aresta; para ver os tipos, use o painel de propriedades da nota, os mapas abaixo ou peça ao agente (tool `graph`). Para ver o contexto de uma nota, abra o **grafo local** dela (menu `⋯` → **Open local graph**) com profundidade 2.
 

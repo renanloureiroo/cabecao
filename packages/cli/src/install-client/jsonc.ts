@@ -354,3 +354,109 @@ export function removeEntry(text: string, root: JsonObjectNode, section: string,
     .flatMap((prop) => removeProp(text, sectionNode, prop));
   return applyEdits(text, edits);
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Listas (os hooks dos clientes são listas de entradas por evento): acrescentar, trocar e tirar UM item mexendo só no
+// trecho dele; os outros itens, os comentários e a formatação ficam como estavam.
+
+/** Posição da vírgula que segue `from` (pulando espaços e comentários) antes de `limit`, ou `undefined`. */
+function commaAfterNode(text: string, from: number, limit: number): number | undefined {
+  let pos = from;
+  while (pos < limit) {
+    const char = text[pos];
+    if (char === ' ' || char === '\t' || char === '\n' || char === '\r') pos++;
+    else if (text.startsWith('//', pos)) {
+      const end = text.indexOf('\n', pos);
+      pos = end === -1 ? limit : end;
+    } else if (text.startsWith('/*', pos)) {
+      const end = text.indexOf('*/', pos + 2);
+      pos = end === -1 ? limit : end + 2;
+    } else return char === ',' ? pos : undefined;
+  }
+  return undefined;
+}
+
+/** Acrescenta `value` no fim da lista, no estilo dela (uma linha só, ou um item por linha, com ou sem vírgula final). */
+export function appendArrayItem(text: string, array: JsonArrayNode, value: JsonValue): TextEdit[] {
+  const eol = detectEol(text);
+  const unit = detectIndentUnit(text);
+  const last = array.items.at(-1);
+  if (last === undefined) {
+    const arrayIndent = lineIndent(text, array.start);
+    const indent = arrayIndent + unit;
+    const entry = `${eol}${indent}${render(value, unit, indent, eol)}`;
+    const inner = text.slice(array.start + 1, array.end - 1);
+    if (inner.trim() === '') {
+      return [{ start: array.start + 1, end: array.end - 1, text: `${entry}${eol}${arrayIndent}` }];
+    }
+    // lista só com comentários: entra logo depois do colchete, e os comentários ficam onde estavam
+    return [{ start: array.start + 1, end: array.start + 1, text: entry }];
+  }
+  const comma = commaAfterNode(text, last.end, array.end - 1);
+  if (!startsItsLine(text, last.start)) {
+    // lista escrita numa linha só: continua na mesma linha
+    const entry = JSON.stringify(value);
+    if (comma !== undefined) return [{ start: comma + 1, end: comma + 1, text: ` ${entry},` }];
+    return [{ start: last.end, end: last.end, text: `, ${entry}` }];
+  }
+  const indent = lineIndent(text, last.start);
+  const entry = `${eol}${indent}${render(value, unit, indent, eol)}`;
+  if (comma !== undefined) {
+    // a lista usa vírgula final: mantém o estilo
+    const anchor = comma + 1 + trailingLineComment(text, comma + 1, array.end - 1);
+    return [{ start: anchor, end: anchor, text: `${entry},` }];
+  }
+  const comment = trailingLineComment(text, last.end, array.end - 1);
+  if (comment === 0) return [{ start: last.end, end: last.end, text: `,${entry}` }];
+  const anchor = last.end + comment;
+  return [
+    { start: last.end, end: last.end, text: ',' },
+    { start: anchor, end: anchor, text: entry },
+  ];
+}
+
+/** Troca o item `index` da lista por `value`, mexendo só no trecho dele. */
+export function replaceArrayItem(text: string, array: JsonArrayNode, index: number, value: JsonValue): TextEdit[] {
+  const item = array.items[index];
+  if (item === undefined) throw new RangeError(`a lista não tem o item ${index}`);
+  const rendered = startsItsLine(text, item.start)
+    ? render(value, detectIndentUnit(text), lineIndent(text, item.start), detectEol(text))
+    : JSON.stringify(value);
+  return [{ start: item.start, end: item.end, text: rendered }];
+}
+
+/** Tira o item `index` da lista, com a vírgula que sobraria e, se ele ocupava linhas inteiras, as linhas. */
+export function removeArrayItem(text: string, array: JsonArrayNode, index: number): TextEdit[] {
+  const item = array.items[index];
+  if (item === undefined) throw new RangeError(`a lista não tem o item ${index}`);
+  const next = array.items[index + 1];
+  const previous = array.items[index - 1];
+  const commaAfter = commaAfterNode(text, item.end, next?.start ?? array.end - 1);
+  const previousComma = previous === undefined ? undefined : commaAfterNode(text, previous.end, item.start);
+  if (!startsItsLine(text, item.start)) {
+    if (commaAfter !== undefined) {
+      const spaces = /^[ \t]*/.exec(text.slice(commaAfter + 1))?.[0].length ?? 0;
+      return [{ start: item.start, end: commaAfter + 1 + spaces, text: '' }];
+    }
+    if (previousComma !== undefined && /^[ \t]*$/.test(text.slice(previousComma + 1, item.start))) {
+      return [{ start: previousComma, end: item.end, text: '' }];
+    }
+  }
+  const edits: TextEdit[] = [];
+  let start = item.start;
+  let end = item.end;
+  if (commaAfter !== undefined) end = commaAfter + 1;
+  else if (previousComma !== undefined) {
+    // era o último: a vírgula do anterior fica sobrando
+    edits.push({ start: previousComma, end: previousComma + 1, text: '' });
+  }
+  if (startsItsLine(text, start)) {
+    const rest = /^[ \t]*(\r?\n)?/.exec(text.slice(end))?.[0] ?? '';
+    if (rest.endsWith('\n')) {
+      start = lineStart(text, start);
+      end += rest.length;
+    }
+  }
+  edits.push({ start, end, text: '' });
+  return edits;
+}

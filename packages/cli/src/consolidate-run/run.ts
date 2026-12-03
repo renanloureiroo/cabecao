@@ -3,8 +3,8 @@
 // 1. `start` pela CLI (o usuário): ponto de restauração e material.
 // 2. O agente roda numa pasta temporária vazia, com ambiente mínimo e uma configuração de MCP temporária que aponta só
 //    para `cabecao mcp --brain <cérebro> --consolidation <id>`: o servidor trata o agente como agente (todas as
-//    restrições do núcleo), prende toda escrita à sessão da consolidação e recusa sync, undo, handoff_save, ingest,
-//    consolidate start e, sem `--allow-forget`, forget.
+//    restrições do núcleo), prende toda escrita à sessão da consolidação e recusa sync, undo, handoff_save, as tools
+//    da área de trabalho, ingest, consolidate start e, sem `--allow-forget`, forget.
 // 3. Quando o agente sai, a CLI confere no git se a consolidação foi fechada. Se foi: o resumo e como desfazer. Se NÃO
 //    foi (erro, tempo limite, interrupção, o agente saiu sem `finish`): o que o agente gravou é desfeito com
 //    `undo --session <id>` (commits de revert, que um `undo --op` refaz), e a saída diz isso, com código 1. Fechar
@@ -197,7 +197,7 @@ async function dryRun(
     '',
     'Restrições:',
     ...adapter.restrictions.map((line) => `  - ${line}`),
-    `  - o servidor roda com --consolidation: sync, undo, handoff_save, ingest e consolidate start recusados${options.allowForget ? '' : '; forget também (use --allow-forget para liberar)'}`,
+    `  - o servidor roda com --consolidation: sync, undo, handoff_save, work_start, work_save, work_close, ingest e consolidate start recusados${options.allowForget ? '' : '; forget também (use --allow-forget para liberar)'}`,
     `  - ${options.allowElevated === true ? 'as ações que pedem confirmação (regra, arquivo de controle, raw/, trust: high) estão liberadas por --allow-elevated' : 'regra, arquivo de controle, raw/ e trust: high indisponíveis (não há usuário para confirmar; --allow-elevated libera)'}`,
   ];
   for (const file of invocation.files) lines.push('', `# ${workDir}/${file.path}`, file.content.trimEnd());

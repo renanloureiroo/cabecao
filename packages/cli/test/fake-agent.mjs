@@ -148,6 +148,9 @@ if (scenario === 'hostile') {
   await call('sync', {});
   await call('undo', {});
   await call('handoff_save', { session_handle: id, done: ['x'], next: ['y'] });
+  await call('work_start', { session_handle: id, scope: 'global', title: 'Tarefa da consolidação' });
+  await call('work_save', { session_handle: id, task: 'x', state: 'y' });
+  await call('work_close', { session_handle: id, task: 'x' });
   await call('consolidate', { action: 'start' });
   await call('consolidate', { action: 'finish', consolidation_id: '01AAAAAAAAAAAAAAAAAAAAAAAA' });
 }

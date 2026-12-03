@@ -6,7 +6,8 @@
 //    - título legível para o que NOMEIA uma coisa: source, concept, entity, synthesis (`Projeto Atlas.md`);
 //    - slug para o que é uma frase: decision, rule, preference, gotcha, procedure, fact (`usar-sqs-para-filas.md`);
 //    - data + slug para o que é um acontecimento: episode, handoff (`2026-11-10-atlas-consumidores.md`), com a data
-//      do `created` (data local), sem repetir a data se o título já começa por ela.
+//      do `created` (data local), sem repetir a data se o título já começa por ela;
+//    - slug também para a tarefa (task), que dá nome à pasta e à nota (`work/atlas/migrar-rastreio/migrar-rastreio.md`).
 // 2. Título legível: NFC; `< > : " / \ | ? * # ^ [ ]` e caracteres de controle viram espaço; espaços repetidos viram
 //    um; espaços e pontos das pontas saem. Caixa e acentos ficam.
 // 3. Slug: tira acento de letra latina (`ç` → `c`), minúsculas, e cada sequência de não letra/dígito vira `-`.
@@ -45,6 +46,7 @@ export const FILE_NAME_STYLES: Readonly<Record<NoteType, FileNameStyle>> = {
   fact: 'slug',
   episode: 'dated-slug',
   handoff: 'dated-slug',
+  task: 'slug',
 };
 
 /**

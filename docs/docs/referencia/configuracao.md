@@ -25,7 +25,7 @@ O `.cabecao.json` fica na raiz do cérebro. Ele marca a pasta como cérebro do C
 | Campo | Tipo | Padrão | O que é |
 | --- | --- | --- | --- |
 | `schemaVersion` | inteiro | `1` | Versão do formato do cérebro. Um cérebro com versão maior do que a que este Cabeção entende pede para atualizar o Cabeção |
-| `noteDirs` | lista de pastas | `["wiki", "memory", "raw"]` | Onde ficam as notas, relativas à raiz. `"."` é a raiz inteira (um vault adotado com notas soltas na raiz). Pastas ocultas não valem |
+| `noteDirs` | lista de pastas | `["wiki", "memory", "raw"]` | Onde ficam as notas, relativas à raiz. `"."` é a raiz inteira (um vault adotado com notas soltas na raiz). Pastas ocultas não valem. A área de trabalho (`work/`) é indexada sempre e não entra nesta lista: assim um Cabeção mais antigo continua abrindo o cérebro |
 | `indexMd` | caminho `.md` | `"index.md"` | Onde o catálogo é gerado |
 | `relations` | lista de nomes | `[]` | Relações tipadas suas, além das seis fixas |
 | `commit` | objeto | ausente | O modelo do assunto dos commits |

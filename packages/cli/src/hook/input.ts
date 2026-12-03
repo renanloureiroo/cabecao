@@ -32,15 +32,30 @@ export const EMPTY_HOOK_INPUT: HookInput = { event: null, sessionId: null, cwd: 
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const SHORT_FIELD = /^[\w.:@-]+$/;
 
-function shortField(value: unknown): string | null {
+/** Campo de texto curto (identificador, motivo): letras, dígitos e `._:@-`, até 200 caracteres; senão `null`. */
+export function shortField(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_FIELD_CHARS && SHORT_FIELD.test(value)
     ? value
     : null;
 }
 
-function pathField(value: unknown): string | null {
+/** Caminho absoluto, sem caractere de controle e de tamanho razoável; senão `null`. */
+export function pathField(value: unknown): string | null {
   if (typeof value !== 'string' || value === '' || value.length > MAX_PATH_CHARS || CONTROL.test(value)) return null;
   return isAbsolute(value) ? value : null;
+}
+
+/** O objeto JSON da entrada de um hook, ou `null` (vazio, quebrado, ou não é um objeto). */
+export function jsonRecord(text: string | null): Record<string, unknown> | null {
+  if (text === null || text.trim() === '') return null;
+  try {
+    const value: unknown = JSON.parse(text);
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Interpreta o JSON do hook. Texto que não é um objeto JSON vira a entrada vazia. */

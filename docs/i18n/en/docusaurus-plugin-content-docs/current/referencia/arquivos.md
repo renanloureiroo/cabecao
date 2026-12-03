@@ -64,6 +64,8 @@ The brain folder (default `~/cabecao`) is a regular git repository. The structur
 | File | Goes into git? | Can you edit it by hand? |
 | --- | --- | --- |
 | Notes in `wiki/`, `memory/`, `raw/` | Yes | Yes |
+| Task notes in `work/` | Yes | Yes: the sections Cabeção does not know stay where they are |
+| Temporary files in `work/<project>/<task>/files/` | Yes, text and media, up to 5 MiB per file and with no possible secret; what does not pass (over the limit, possible secret, binary that is not media, instruction file name, control character in the name) stays only on this machine, in the Cabeção block in `.git/info/exclude` | Yes |
 | `.cabecao.json` | Yes | Yes, carefully; see [.cabecao.json](./configuracao.md) |
 | `AGENTS.md`, `CLAUDE.md` | Yes | Yes (agents cannot) |
 | `.gitignore`, `.gitattributes` | Yes | Yes, keeping Cabeção's lines (`doctor` warns you if any are missing) |
@@ -86,6 +88,8 @@ A per-machine folder, outside git:
 | `.cabecao/embeddings.json` | Whether semantic search was turned off on this machine only (`cabecao embeddings off`) |
 | `.cabecao/backups/obsidian/`, `.cabecao/obsidian-setup.json` | The saved originals and the record of `cabecao obsidian setup` |
 | `.cabecao/template/` | The new template of a file you edited, left by `cabecao upgrade --template` |
+| `.cabecao/sessions/` | One file per session of an AI client with the [hooks](../guias/hooks.md): the `session_handle`, the project folder and scope, the work baseline, the last checkpoint prompt, the notes already put in the context, and the action counter. Files left unchanged for 14 days are deleted along the way |
+| `.cabecao/work-sessions.json` | The active task of each `session_handle` (the one from the last `work_start`) and the last save (`work_save`, `work_close`, `handoff_save`), which the checkpoint checks |
 
 The database is derived from the notes and from git. If it has a problem, run `cabecao reindex --full` (or delete `.cabecao/cabecao.db` and run `cabecao status`): it is rebuilt from the notes. Deleting the whole `.cabecao/` folder also rebuilds the database, but takes along what belongs to this machine only: the logs, the backups and record of `obsidian setup`, and an `embeddings off` done here.
 
@@ -94,6 +98,7 @@ The database is derived from the notes and from git. If it has a problem, run `c
 - The machine configuration folder (above): `config.json` and, depending on what you use, `llm.json` and its files, `skills.json` (the installed skills), and `schedule.json` (the scheduled sync).
 - The AI clients' configuration files, when you run `init` or `install-client`, and only the `cabecao` entry inside them. The first change to each file leaves a `.bak` copy next to it. The list of files per client is in [Connect to AI clients](../comecar/conectar-clientes.md).
 - The agents' skills folders, with `cabecao install-skills`.
+- The AI clients' hook files, with `cabecao install-hooks`: `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`, and `~/.gemini/settings.json`, and only Cabeção's entries inside them. These are commands the client runs on its own; the first change leaves a `.bak` copy next to the file. See [Hooks](../guias/hooks.md).
 - The system scheduler task, with `cabecao schedule on`.
 - The cache folder (`~/.cache/cabecao`; on Windows, `%LOCALAPPDATA%\cabecao`): the semantic search runtime and models, and the output of `consolidate --run`.
 

@@ -9,12 +9,13 @@ sidebar_position: 5
 ## O que ele faz, em ordem
 
 1. **Toma a trava** do sync. Se outro sync já estiver rodando, sai com 0 e não faz nada.
-2. **Procura segredos no que você editou fora do Cabeção** (no Obsidian, num editor) e põe essas mudanças num commit.
-3. **Busca o remoto** (`git fetch`), com tempo limite.
-4. **Integra em memória**: calcula o resultado da junção sem mexer na pasta de trabalho. Não existe rebase pela metade para sobrar se algo falhar.
-5. **Aplica tudo de uma vez** na pasta de trabalho e regenera o `index.md`.
-6. **Procura segredos no que vai sair** e só então **envia** (`git push`). Se o envio for recusado porque o remoto andou no meio, ele volta ao passo 3 e tenta de novo.
-7. **Atualiza o índice local** com o que chegou.
+2. **Limpa a área de trabalho**: apaga da árvore a pasta `files/` das tarefas fechadas há mais de 30 dias, num commit (os arquivos continuam no histórico do git). É por melhor esforço: um erro aqui vira aviso e o sync segue.
+3. **Procura segredos no que você editou fora do Cabeção** (no Obsidian, num editor) e põe essas mudanças num commit.
+4. **Busca o remoto** (`git fetch`), com tempo limite.
+5. **Integra em memória**: calcula o resultado da junção sem mexer na pasta de trabalho. Não existe rebase pela metade para sobrar se algo falhar.
+6. **Aplica tudo de uma vez** na pasta de trabalho e regenera o `index.md`.
+7. **Procura segredos no que vai sair** e só então **envia** (`git push`). Se o envio for recusado porque o remoto andou no meio, ele volta ao passo 4 e tenta de novo.
+8. **Atualiza o índice local** com o que chegou.
 
 O sync usa o git e as credenciais que o seu git já usa. Nunca pede senha: ele roda sem terminal, então uma credencial que precisaria ser digitada falha com uma mensagem clara (veja [Solução de problemas](../problemas.md)).
 
@@ -24,7 +25,24 @@ Tudo o que o git não ignora: notas, anexos, `dashboards/`, `AGENTS.md`, `CLAUDE
 
 - o que o `.gitignore` do cérebro exclui (o modelo já ignora o estado das janelas do Obsidian e o lixo do sistema, como `.DS_Store`);
 - a pasta `.cabecao/`, em qualquer nível, mesmo que o `.gitignore` não a cite;
-- os temporários da escrita atômica (`.cabecao-<pid>-<hex>.tmp`).
+- os temporários da escrita atômica (`.cabecao-<pid>-<hex>.tmp`);
+- os arquivos temporários de tarefa que ficaram só nesta máquina (abaixo).
+
+## Arquivos temporários de tarefa
+
+Os arquivos em `work/<projeto>/<tarefa>/files/` (veja [Área de trabalho](../guias/area-de-trabalho.md)) passam pela mesma guarda do `work_save`. Um arquivo que ainda não está no git e tem caractere de controle no nome, nome de arquivo de instrução de cliente de IA (`CLAUDE.md`, `AGENTS.md`...), mais de 5 MiB, um formato binário que não é mídia (compactado, documento de escritório, PDF, executável, banco de dados) ou um possível segredo **não bloqueia o sync e não é commitado**: fica só nesta máquina, entra no bloco do Cabeção no `.git/info/exclude` do cérebro (sai do `git status`) e o sync avisa, com o motivo. O marcador `cabecao:allow-secret` não vale nessa pasta, porque quem grava ali são os agentes.
+
+```text
+$ cabecao sync
+Sync: ok. 4 commits enviados. Um arquivo temporário de tarefa ficou fora do git, só nesta máquina (...)
+Recebidos: 0 commits · enviados: 4 · criados neste sync: 0
+Área de trabalho: arquivos de 1 tarefa fechada há mais de 30 dias apagados da árvore (continuam no histórico do git):
+  work/_archive/atlas/migrar-o-rastreio/files (2 arquivos)
+Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):
+  work/atlas/relatorio/files/dump.sql: grande demais (12,4 MB; o limite é 5,0 MB por arquivo)
+```
+
+Fora de `files/`, nada muda: um segredo bloqueia o sync. E um arquivo de `files/` que **já está** no git e passa a ter um segredo também bloqueia, como qualquer arquivo rastreado.
 
 ## Uma sincronização comum
 
@@ -69,7 +87,7 @@ Outros casos:
 | --- | --- | --- |
 | `ok` | 0 | Terminou |
 | `busy` | 0 | Outro sync já estava rodando |
-| `blocked` | 1 | Achou um possível segredo, ou há uma operação do git pela metade na pasta. Nada foi commitado nem enviado |
+| `blocked` | 1 | Achou um possível segredo (fora dos temporários de tarefa novos, que ficam só nesta máquina), ou há uma operação do git pela metade na pasta. Nada foi commitado nem enviado |
 | `offline` | 1 | O remoto não respondeu. As mudanças ficam em commits locais e vão no próximo sync |
 | `error` | 1 | Outra falha; a mensagem diz o que fazer |
 

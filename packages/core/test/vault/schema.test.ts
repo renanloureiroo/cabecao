@@ -37,8 +37,8 @@ const validDecision = {
 };
 
 describe('tipos e pastas', () => {
-  it('tem os 12 tipos com a pasta padrão de cada um', () => {
-    expect(NOTE_TYPES).toHaveLength(12);
+  it('tem os 13 tipos com a pasta padrão de cada um', () => {
+    expect(NOTE_TYPES).toHaveLength(13);
     expect(Object.keys(NOTE_TYPE_DIRS).sort()).toEqual([...NOTE_TYPES].sort());
     expect(noteDirForType('decision')).toBe('wiki/decisions');
     expect(noteDirForType('source')).toBe('wiki/sources');
@@ -47,6 +47,9 @@ describe('tipos e pastas', () => {
     expect(noteDirForType('handoff')).toBe('memory/handoffs');
     expect(noteDirForType('episode', '2026-11-10')).toBe('memory/episodes/2026/11');
     expect(() => noteDirForType('episode')).toThrow(RangeError);
+    // a tarefa mora em work/<projeto>/<tarefa>/: não tem pasta padrão
+    expect(NOTE_TYPE_DIRS.task).toBe('work');
+    expect(() => noteDirForType('task')).toThrow(RangeError);
   });
 
   it('reconhece o arquivo de memórias esquecidas', () => {

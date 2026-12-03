@@ -64,6 +64,8 @@ A pasta do cérebro (padrão `~/cabecao`) é um repositório git comum. A estrut
 | Arquivo | Vai para o git? | Pode editar à mão? |
 | --- | --- | --- |
 | Notas em `wiki/`, `memory/`, `raw/` | Sim | Sim |
+| Notas de tarefa em `work/` | Sim | Sim: as seções que o Cabeção não conhece ficam onde estão |
+| Arquivos temporários em `work/<projeto>/<tarefa>/files/` | Sim, texto e mídia, até 5 MiB por arquivo e sem possível segredo; o que não passa (acima do limite, possível segredo, binário que não é mídia, nome de arquivo de instrução, caractere de controle no nome) fica só nesta máquina, no bloco do Cabeção no `.git/info/exclude` | Sim |
 | `.cabecao.json` | Sim | Sim, com cuidado; veja [.cabecao.json](./configuracao.md) |
 | `AGENTS.md`, `CLAUDE.md` | Sim | Sim (agentes, não) |
 | `.gitignore`, `.gitattributes` | Sim | Sim, mantendo as linhas do Cabeção (o `doctor` avisa se faltar alguma) |
@@ -86,6 +88,8 @@ Pasta de cada máquina, fora do git:
 | `.cabecao/embeddings.json` | Se a busca por significado foi desligada só nesta máquina (`cabecao embeddings off`) |
 | `.cabecao/backups/obsidian/`, `.cabecao/obsidian-setup.json` | Os originais guardados e o registro do `cabecao obsidian setup` |
 | `.cabecao/template/` | O modelo novo de um arquivo que você editou, deixado pelo `cabecao upgrade --template` |
+| `.cabecao/sessions/` | Um arquivo por sessão de um cliente de IA com os [hooks](../guias/hooks.md): o `session_handle`, a pasta e o escopo do projeto, a linha de base do trabalho, a última cobrança, as notas já postas no contexto e o contador de ações. Os que ficam 14 dias sem mudar são apagados de passagem |
+| `.cabecao/work-sessions.json` | A tarefa ativa de cada `session_handle` (a do último `work_start`) e a última gravação (`work_save`, `work_close`, `handoff_save`), que o ponto de controle consulta |
 
 O banco é derivado das notas e do git. Se ele der problema, rode `cabecao reindex --full` (ou apague `.cabecao/cabecao.db` e rode `cabecao status`): ele é refeito a partir das notas. Apagar a pasta `.cabecao/` inteira também refaz o banco, mas leva junto o que é só desta máquina: os logs, os backups e o registro do `obsidian setup` e um `embeddings off` feito aqui.
 
@@ -94,6 +98,7 @@ O banco é derivado das notas e do git. Se ele der problema, rode `cabecao reind
 - A pasta de configuração da máquina (acima): `config.json` e, conforme o que você usa, `llm.json` e os arquivos dele, `skills.json` (as skills instaladas) e `schedule.json` (o sync agendado).
 - Os arquivos de configuração dos clientes de IA, quando você roda `init` ou `install-client`, e só a entrada `cabecao` dentro deles. A primeira alteração em cada arquivo deixa uma cópia `.bak` ao lado. A lista de arquivos por cliente está em [Conectar aos clientes de IA](../comecar/conectar-clientes.md).
 - As pastas de skills dos agentes, com `cabecao install-skills`.
+- Os arquivos de hooks dos clientes de IA, com `cabecao install-hooks`: `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json` e `~/.gemini/settings.json`, e só as entradas do Cabeção dentro deles. Esses são comandos que o cliente roda sozinho; a primeira alteração deixa uma cópia `.bak` ao lado. Veja [Hooks](../guias/hooks.md).
 - A tarefa do agendador do sistema, com `cabecao schedule on`.
 - A pasta de cache (`~/.cache/cabecao`; no Windows, `%LOCALAPPDATA%\cabecao`): o runtime e os modelos da busca por significado e a saída do `consolidate --run`.
 

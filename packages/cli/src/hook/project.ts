@@ -38,7 +38,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** `child` é `parent` ou está dentro dela. */
-function inside(child: string, parent: string): boolean {
+export function inside(child: string, parent: string): boolean {
   const rel = relative(parent, child);
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
@@ -69,4 +69,27 @@ export async function projectOf(
   const name = basename(root);
   const slug = projectSlug(name);
   return slug === '' ? null : { name, slug, root };
+}
+
+/** Uma pasta absoluta vinda do ambiente (`CLAUDE_PROJECT_DIR`...), ou `null`. */
+export function nonEmptyAbsolute(value: string | undefined): string | null {
+  return value !== undefined && value !== '' && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(value) ? value : null;
+}
+
+/**
+ * A pasta da sessão de um hook: a que o cliente passa no ambiente (`CLAUDE_PROJECT_DIR`, `GEMINI_PROJECT_DIR`,
+ * `CURSOR_PROJECT_DIR`), senão a da entrada, senão a do processo quando o cliente roda o hook na pasta da sessão.
+ * `null` quando não dá para saber (o Cursor roda os hooks do usuário em `~/.cursor/`).
+ */
+export function sessionDir(
+  env: Readonly<Record<string, string | undefined>>,
+  client: { readonly projectDirEnv: readonly string[]; readonly cwdIsSession: boolean },
+  inputCwd: string | null,
+  processCwd: string,
+): string | null {
+  for (const name of client.projectDirEnv) {
+    const dir = nonEmptyAbsolute(env[name]);
+    if (dir !== null) return dir;
+  }
+  return inputCwd ?? (client.cwdIsSession ? processCwd : null);
 }

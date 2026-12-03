@@ -17,7 +17,15 @@ import { estimateTokens, HEADING_PATH_SEPARATOR } from '../markdown/index.ts';
 import type { ConflictCopy, SyncStatusInfo } from '../sync/index.ts';
 import { listConflicts, syncStatus } from '../sync/index.ts';
 import { isSafeRelativePath, ulid } from '../util/index.ts';
-import { isApprovedByUser, isNoteType, isValidScope, NOTE_TYPE_DIRS, readNote } from '../vault/index.ts';
+import {
+  isApprovedByUser,
+  isNoteType,
+  isValidScope,
+  localDate,
+  NOTE_TYPE_DIRS,
+  readNote,
+  taskLocationOf,
+} from '../vault/index.ts';
 import type { BrainContext } from './context.ts';
 import { today, withFreshIndex } from './context.ts';
 import type { EmbeddingsStatusOutput } from './embeddings.ts';
@@ -30,6 +38,7 @@ import { parseAsOf, relatedBlock } from './graph.ts';
 import { markHandoffDelivered } from './local-state.ts';
 import type { SearchMode, SearchModeUsed } from './semantic.ts';
 import { fusedSearch, SEARCH_MODES } from './semantic.ts';
+import { taskBriefing, WORK_RECALL_LIMIT, WORK_RECALL_RECENT_DAYS } from './work.ts';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Validação de argumentos comuns
@@ -83,12 +92,13 @@ export const RECALL_MEMORY_LIMIT = 8;
  * encerra o briefing: nada de prioridade menor entra no lugar de algo de prioridade maior que ficou de fora.
  *
  * 1. Regras: são a autoridade logo abaixo do usuário.
- * 2. Último handoff: onde a sessão anterior parou.
- * 3. Preferências do usuário.
- * 4. Armadilhas, as que casam com a tarefa primeiro.
- * 5. Memórias relevantes para a tarefa (trechos da busca por palavra-chave).
+ * 2. Tarefas abertas da área de trabalho (`work/`): o trabalho em andamento, a da branch atual primeiro.
+ * 3. Último handoff: onde a sessão anterior parou.
+ * 4. Preferências do usuário.
+ * 5. Armadilhas, as que casam com a tarefa primeiro.
+ * 6. Memórias relevantes para a tarefa (trechos da busca por palavra-chave).
  */
-export const RECALL_PRIORITY = ['rules', 'handoff', 'preferences', 'gotchas', 'memories'] as const;
+export const RECALL_PRIORITY = ['rules', 'work', 'handoff', 'preferences', 'gotchas', 'memories'] as const;
 export type RecallSection = (typeof RECALL_PRIORITY)[number];
 
 export interface RecallInput {
@@ -98,6 +108,8 @@ export interface RecallInput {
   readonly scope?: string;
   /** Orçamento aproximado de tokens do briefing inteiro. Padrão: `DEFAULT_RECALL_BUDGET_TOKENS`. */
   readonly budget_tokens?: number;
+  /** Branch do git da pasta de trabalho: a tarefa aberta ligada a ela vem primeiro na seção `work`. */
+  readonly branch?: string;
 }
 
 export interface RecallOutput extends DataEnvelope {
@@ -106,6 +118,11 @@ export interface RecallOutput extends DataEnvelope {
   readonly task: string;
   readonly scope: string | null;
   readonly rules: readonly DataItem[];
+  /**
+   * Tarefas abertas da área de trabalho nos escopos pedidos, atualizadas nos últimos `WORK_RECALL_RECENT_DAYS` dias
+   * (no máximo `WORK_RECALL_LIMIT`, a da `branch` primeiro). O conteúdo é o `Estado` e o `Próximo passo` da nota.
+   */
+  readonly work: readonly DataItem[];
   readonly handoff: DataItem | null;
   /**
    * Quando o handoff entregue já tinha sido entregue antes a OUTRA sessão (nesta máquina) sem que ninguém gravasse
@@ -160,6 +177,10 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
   const task = requireText(input?.task, 'task');
   const scopes = scopesFor(input.scope);
   const budget = positiveInt(input.budget_tokens, 'budget_tokens') ?? DEFAULT_RECALL_BUDGET_TOKENS;
+  if (input.branch !== undefined && input.branch !== null && typeof input.branch !== 'string') {
+    throw invalid('"branch" deveria ser o nome de uma branch do git');
+  }
+  const branch = typeof input.branch === 'string' ? input.branch.trim() : '';
   const day = today(ctx);
   const current = (note: IndexedNote): boolean => validityOf(note, day) === 'current';
   const scopeFilter = scopes === undefined ? {} : { scope: scopes };
@@ -179,7 +200,22 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
     // `sort` é estável: entre as que não casam, fica a ordem de `listNotes` (mais recentes primeiro)
     gotchas.sort((a, b) => rankOf(a) - rankOf(b));
 
-    const shown = new Set([...rules, ...preferences, ...gotchas].map((note) => note.id));
+    // as tarefas abertas recentes; a da branch atual primeiro (`sort` é estável: depois, as mais recentes)
+    const now = ctx.now();
+    const since = localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - WORK_RECALL_RECENT_DAYS, 12));
+    const onBranch = (note: IndexedNote): number =>
+      branch !== '' && String(note.frontmatter.branch ?? '').trim() === branch ? 0 : 1;
+    const tasks = listNotes(ctx.index, { types: ['task'], ...scopeFilter })
+      .filter((note) => {
+        const location = taskLocationOf(note.path);
+        return (
+          current(note) && location !== null && !location.archived && (note.updated ?? note.created ?? '') >= since
+        );
+      })
+      .sort((a, b) => onBranch(a) - onBranch(b))
+      .slice(0, WORK_RECALL_LIMIT);
+
+    const shown = new Set([...rules, ...tasks, ...preferences, ...gotchas].map((note) => note.id));
     if (handoff !== undefined) shown.add(handoff.id);
     const memories: Candidate[] = [];
     for (const hit of searchKeyword(ctx.index, { query: task, ...scopeFilter, limit: 30 }).hits) {
@@ -193,6 +229,7 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
     }
     return [
       ...rules.map((note) => ({ section: 'rules' as const, note })),
+      ...tasks.map((note) => ({ section: 'work' as const, note })),
       ...(handoff === undefined ? [] : [{ section: 'handoff' as const, note: handoff }]),
       ...preferences.map((note) => ({ section: 'preferences' as const, note })),
       ...gotchas.map((note) => ({ section: 'gotchas' as const, note })),
@@ -203,6 +240,7 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
   const sessionHandle = ulid();
   const sections: Record<RecallSection, DataItem[]> = {
     rules: [],
+    work: [],
     handoff: [],
     preferences: [],
     gotchas: [],
@@ -234,8 +272,14 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
       } catch {
         continue; // apagada desde a varredura
       }
-      const { text, kind } = cut(body, RECALL_ITEM_MAX_CHARS);
-      item = dataItem(candidate.note, 'current', kind, text);
+      if (candidate.section === 'work') {
+        // da tarefa, só onde o trabalho está e o que vem a seguir (a nota inteira sai no work_start)
+        const { text } = cut(taskBriefing(body), RECALL_ITEM_MAX_CHARS);
+        item = dataItem(candidate.note, 'current', 'excerpt', text);
+      } else {
+        const { text, kind } = cut(body, RECALL_ITEM_MAX_CHARS);
+        item = dataItem(candidate.note, 'current', kind, text);
+      }
     }
     const cost = costOf(item);
     if (used + cost > budget) break;
@@ -252,6 +296,7 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
     task,
     scope: input.scope ?? null,
     rules: sections.rules,
+    work: sections.work,
     handoff,
     handoff_seen: seen,
     preferences: sections.preferences,
@@ -271,8 +316,9 @@ export async function recall(ctx: BrainContext, input: RecallInput): Promise<Rec
 
 const NEXT_STEP_RECALL =
   'Siga as regras. Use search antes de afirmar algo sobre o histórico do usuário e read para ver uma nota inteira. ' +
-  'Grave com remember o que for durável e não óbvio, passando o session_handle. Antes de encerrar, grave a passagem ' +
-  'de bastão com handoff_save.';
+  'Trabalho que continua além desta resposta vai para a área de trabalho: work_start abre ou retoma a tarefa e work_save ' +
+  'grava cada avanço. Grave com remember o que for durável e não óbvio, passando o session_handle. Sem tarefa aberta, ' +
+  'antes de encerrar, grave a passagem de bastão com handoff_save.';
 
 // ---------------------------------------------------------------------------------------------------------------
 // search

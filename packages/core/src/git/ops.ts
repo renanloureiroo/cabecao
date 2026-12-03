@@ -2,9 +2,10 @@
  * Operações de git usadas pelo resto do núcleo. Todas passam por `runGit`: sem shell, sem interação e só com o
  * binário `git` do usuário.
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import { writeFileAtomic } from '../util/atomic.ts';
 import { type CommitTrailers, formatDate, parseCommitTrailers } from './commit-message.ts';
 import { GitError, GitStateError } from './errors.ts';
 import { type GitOpOptions, type GitResult, runGit } from './run.ts';
@@ -90,9 +91,20 @@ export interface StatusEntry {
   origPath?: string;
 }
 
+export interface StatusOptions extends GitOpOptions {
+  /** Só estes caminhos (pastas ou arquivos, relativos à raiz, literais). Padrão: o repositório inteiro. */
+  readonly paths?: readonly string[];
+}
+
 /** `git status --porcelain=v1 -z`, com cada arquivo não rastreado listado individualmente. */
-export async function statusPorcelain(repo: string, options: GitOpOptions = {}): Promise<StatusEntry[]> {
-  const { stdout } = await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], options);
+export async function statusPorcelain(repo: string, options: StatusOptions = {}): Promise<StatusEntry[]> {
+  const { paths, ...rest } = options;
+  const args =
+    paths === undefined
+      ? ['status', '--porcelain=v1', '-z', '--untracked-files=all']
+      : ['--literal-pathspecs', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...paths];
+  if (paths !== undefined && paths.length === 0) return [];
+  const { stdout } = await git(repo, args, rest);
   const tokens = stdout.split('\0');
   const entries: StatusEntry[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -106,6 +118,274 @@ export async function statusPorcelain(repo: string, options: GitOpOptions = {}):
     entries.push(entry);
   }
   return entries;
+}
+
+/** Caracteres de controle: o formato do `.gitignore` não representa a quebra de linha, e os outros não são legíveis. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: é justamente o que o padrão troca por "?"
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Padrão do `.git/info/exclude` que casa exatamente um arquivo: ancorado na raiz (`/`), com os curingas e a barra
+ * invertida escapados e os espaços do fim protegidos. Um caractere de controle no nome (que o formato não representa:
+ * uma quebra de linha partiria o padrão em dois) vira `?`, que casa com qualquer caractere menos `/`: o padrão fica
+ * um pouco mais largo que o arquivo, mas o arquivo nunca reaparece como pendência. `null` só para o caminho vazio.
+ */
+export function exactIgnorePattern(path: string): string | null {
+  if (path === '') return null;
+  const escaped = path
+    .replace(/[\\*?[\]!#]/g, (char) => `\\${char}`)
+    .replace(/ (?= *$)/g, '\\ ')
+    .replace(new RegExp(CONTROL_CHAR_RE.source, 'g'), '?');
+  return `/${escaped}`;
+}
+
+// O bloco do Cabeção no `.git/info/exclude`: os padrões que ele põe ali (os arquivos de `work/` que ficam só nesta
+// máquina) moram entre estas duas linhas, para serem reconhecidos sem ambiguidade e tirados depois (um arquivo que
+// ficou limpo, o prune, um arquivo que sumiu) sem tocar em nenhuma linha do usuário.
+
+/** Primeira linha do bloco do Cabeção no `.git/info/exclude`. */
+export const LOCAL_EXCLUDE_BEGIN =
+  '# cabecao: início dos arquivos de work/ que ficam só nesta máquina (bloco mantido pelo Cabeção; não edite)';
+/** Última linha do bloco do Cabeção no `.git/info/exclude`. */
+export const LOCAL_EXCLUDE_END = '# cabecao: fim';
+
+interface ExcludeFile {
+  readonly file: string;
+  /** Linhas antes do bloco, do bloco (só os padrões) e depois dele, sem o `\r` do fim. */
+  readonly before: string[];
+  readonly block: string[];
+  readonly after: string[];
+  readonly text: string;
+}
+
+async function excludePath(repo: string, options: GitOpOptions): Promise<string> {
+  const { stdout } = await git(repo, ['rev-parse', '--git-path', 'info/exclude'], options);
+  const relative = stdout.trim();
+  return isAbsolute(relative) ? relative : join(repo, relative);
+}
+
+async function readExclude(repo: string, options: GitOpOptions): Promise<ExcludeFile> {
+  const file = await excludePath(repo, options);
+  let text = '';
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const lines = text === '' ? [] : text.replace(/\r?\n$/, '').split(/\r?\n/);
+  const begin = lines.indexOf(LOCAL_EXCLUDE_BEGIN);
+  if (begin === -1) return { file, before: lines, block: [], after: [], text };
+  const end = lines.indexOf(LOCAL_EXCLUDE_END, begin + 1);
+  // um bloco sem a linha do fim (editado à mão) vai até o fim do arquivo
+  const stop = end === -1 ? lines.length : end;
+  return {
+    file,
+    before: lines.slice(0, begin),
+    block: lines.slice(begin + 1, stop).filter((line) => line !== ''),
+    after: end === -1 ? [] : lines.slice(end + 1),
+    text,
+  };
+}
+
+/** Grava o arquivo com o bloco novo (ou sem bloco, se ficou vazio), de forma atômica e só se mudou. */
+async function writeExclude(current: ExcludeFile, block: readonly string[]): Promise<void> {
+  const lines =
+    block.length === 0
+      ? [...current.before, ...current.after]
+      : [...current.before, LOCAL_EXCLUDE_BEGIN, ...block, LOCAL_EXCLUDE_END, ...current.after];
+  const text = lines.length === 0 ? '' : `${lines.join('\n')}\n`;
+  if (text === current.text) return;
+  await mkdir(dirname(current.file), { recursive: true });
+  await writeFileAtomic(current.file, text);
+}
+
+/**
+ * Acrescenta caminhos ao bloco do Cabeção no `.git/info/exclude` do repositório (local desta máquina: não vai para o
+ * remoto e não muda o `.gitignore` do usuário). Cada um vira um padrão exato (`exactIgnorePattern`); os que já estão
+ * no bloco não se repetem (comparados como estão, sem `trim`: o espaço protegido do fim faz parte do padrão). Devolve
+ * os caminhos acrescentados. Só vale para arquivo NÃO rastreado: o git continua vendo as mudanças de um arquivo que já
+ * está num commit. Quem chama segura a trava das escritas (a pasta de trabalho), como em toda escrita no repositório.
+ */
+export async function excludeLocally(
+  repo: string,
+  paths: readonly string[],
+  options: GitOpOptions = {},
+): Promise<string[]> {
+  const patterns = new Map<string, string>();
+  for (const path of paths) {
+    const pattern = exactIgnorePattern(path);
+    if (pattern !== null && !patterns.has(pattern)) patterns.set(pattern, path);
+  }
+  if (patterns.size === 0) return [];
+  const current = await readExclude(repo, options);
+  const block = [...current.block];
+  const present = new Set(block);
+  const added: string[] = [];
+  for (const [pattern, path] of patterns) {
+    if (present.has(pattern)) continue;
+    block.push(pattern);
+    present.add(pattern);
+    added.push(path);
+  }
+  if (added.length > 0) await writeExclude(current, block);
+  return added;
+}
+
+/** Tira do bloco do Cabeção os padrões destes caminhos. Linhas do usuário ficam. Devolve os caminhos tirados. */
+export async function unexcludeLocally(
+  repo: string,
+  paths: readonly string[],
+  options: GitOpOptions = {},
+): Promise<string[]> {
+  const wanted = new Map<string, string>();
+  for (const path of paths) {
+    const pattern = exactIgnorePattern(path);
+    if (pattern !== null) wanted.set(pattern, path);
+  }
+  if (wanted.size === 0) return [];
+  const current = await readExclude(repo, options);
+  const removed: string[] = [];
+  const block = current.block.filter((line) => {
+    const path = wanted.get(line);
+    if (path === undefined) return true;
+    removed.push(path);
+    return false;
+  });
+  if (removed.length > 0) await writeExclude(current, block);
+  return removed;
+}
+
+/** De onde vem a regra que ignora um caminho (`git check-ignore -v`). */
+export interface IgnoreMatch {
+  /** Arquivo da regra, como o git informa (relativo à raiz ou absoluto). */
+  readonly source: string;
+  /** Linha da regra no arquivo, a partir de 1. */
+  readonly line: number;
+  readonly pattern: string;
+  /** A regra é do bloco do Cabeção no `.git/info/exclude`. */
+  readonly ours: boolean;
+}
+
+/**
+ * Quais destes caminhos (não rastreados) o git ignora agora, e por qual regra: a que decide, como o
+ * `git check-ignore -v` informa. Um padrão negado (`!x`) que casa não ignora, e não aparece aqui.
+ */
+export async function ignoredBy(
+  repo: string,
+  paths: readonly string[],
+  options: GitOpOptions = {},
+): Promise<Map<string, IgnoreMatch>> {
+  const out = new Map<string, IgnoreMatch>();
+  if (paths.length === 0) return out;
+  // o `check-ignore` não aceita `--literal-pathspecs`, mas usa cada nome como caminho literal (curingas não valem)
+  const result = await git(
+    repo,
+    ['check-ignore', '-v', '-z', '--stdin'],
+    { ...options },
+    { input: paths.map((path) => `${path}\0`).join(''), allowFailure: true },
+  );
+  // código 1: nenhum ignorado; outro código diferente de 0: erro de verdade
+  if (result.exitCode !== 0 && result.exitCode !== 1) throw failure(result);
+  const fields = result.stdout.split('\0');
+  if (fields.length < 4) return out;
+  const block = blockRange(await readExclude(repo, options));
+  for (let i = 0; i + 3 < fields.length; i += 4) {
+    const [source = '', line = '', pattern = '', path = ''] = fields.slice(i, i + 4);
+    if (source === '' || pattern.startsWith('!')) continue;
+    const number = Number(line);
+    out.set(path, { source, line: number, pattern, ours: inBlock(repo, block, source, number) });
+  }
+  return out;
+}
+
+/** O arquivo do exclude e as linhas (índices a partir de 0) entre a abertura e o fim do bloco do Cabeção. */
+function blockRange(current: ExcludeFile): { file: string; first: number; last: number } | null {
+  const all = current.text === '' ? [] : current.text.replace(/\r?\n$/, '').split(/\r?\n/);
+  const begin = all.indexOf(LOCAL_EXCLUDE_BEGIN);
+  if (begin === -1) return null;
+  const end = all.indexOf(LOCAL_EXCLUDE_END, begin + 1);
+  return { file: current.file, first: begin + 1, last: (end === -1 ? all.length : end) - 1 };
+}
+
+/** A linha `line` (a partir de 1) do arquivo `source`, como o git informa, cai dentro do bloco do Cabeção. */
+function inBlock(
+  repo: string,
+  block: { file: string; first: number; last: number } | null,
+  source: string,
+  line: number,
+): boolean {
+  if (block === null) return false;
+  const file = isAbsolute(source) ? source : join(repo, source);
+  if (normalizeForCompare(file) !== normalizeForCompare(block.file)) return false;
+  return line - 1 >= block.first && line - 1 <= block.last;
+}
+
+/** Os padrões do bloco do Cabeção no `.git/info/exclude`, na ordem. */
+export async function localExcludes(repo: string, options: GitOpOptions = {}): Promise<string[]> {
+  return (await readExclude(repo, options)).block;
+}
+
+/** Verdadeiro se a linha `line` do arquivo `source` (como o `git check-ignore -v` informa) é um padrão do Cabeção. */
+export async function isLocalExcludeLine(
+  repo: string,
+  source: string,
+  line: number,
+  options: GitOpOptions = {},
+): Promise<boolean> {
+  return inBlock(repo, blockRange(await readExclude(repo, options)), source, line);
+}
+
+const normalizeForCompare = (path: string): string => {
+  const unified = path.replaceAll('\\', '/');
+  return process.platform === 'win32' || process.platform === 'darwin' ? unified.toLowerCase() : unified;
+};
+
+/** O padrão do bloco como expressão regular sobre o caminho relativo (o inverso de `exactIgnorePattern`). */
+function patternRegex(pattern: string): RegExp {
+  let source = '';
+  const body = pattern.startsWith('/') ? pattern.slice(1) : pattern;
+  for (let i = 0; i < body.length; i++) {
+    const char = body[i] as string;
+    if (char === '\\' && i + 1 < body.length) {
+      source += (body[++i] as string).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    } else if (char === '?') {
+      source += '[^/]';
+    } else {
+      source += char.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${source}$`, 'u');
+}
+
+/**
+ * Tira do bloco do Cabeção os padrões cujo arquivo não existe mais (apagado à mão, levado pelo prune, de volta à pasta
+ * da tarefa depois de um `undo`). Não segue link simbólico: só confere se há uma entrada com aquele nome. Devolve os
+ * padrões tirados.
+ */
+export async function pruneLocalExcludes(repo: string, options: GitOpOptions = {}): Promise<string[]> {
+  const current = await readExclude(repo, options);
+  if (current.block.length === 0) return [];
+  const listing = new Map<string, string[] | null>();
+  const namesIn = async (dir: string): Promise<string[] | null> => {
+    if (!listing.has(dir)) {
+      listing.set(dir, await readdir(join(repo, ...dir.split('/').filter(Boolean))).catch(() => null));
+    }
+    return listing.get(dir) ?? null;
+  };
+  const removed: string[] = [];
+  const kept: string[] = [];
+  for (const pattern of current.block) {
+    const regex = patternRegex(pattern);
+    const body = pattern.startsWith('/') ? pattern.slice(1) : pattern;
+    const slash = body.lastIndexOf('/');
+    const dir = slash === -1 ? '' : body.slice(0, slash).replace(/\\(.)/g, '$1');
+    const names = await namesIn(dir);
+    const exists = names?.some((name) => regex.test(dir === '' ? name : `${dir}/${name}`)) ?? false;
+    if (exists) kept.push(pattern);
+    else removed.push(pattern);
+  }
+  if (removed.length > 0) await writeExclude(current, kept);
+  return removed;
 }
 
 export interface DefaultRemoteBranchOptions extends GitOpOptions {

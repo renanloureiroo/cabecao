@@ -102,6 +102,9 @@ export const recallInput = z.object({
     .min(1)
     .describe('Approximate token budget for the briefing (default 2000).')
     .exactOptional(),
+  branch: shortText()
+    .describe('Git branch of the working folder: the open task tied to it comes first in work.')
+    .exactOptional(),
 });
 
 export const recallOutput = z.object({
@@ -110,6 +113,7 @@ export const recallOutput = z.object({
   task: z.string(),
   scope: z.string().nullable(),
   rules: z.array(dataItem),
+  work: z.array(dataItem),
   handoff: dataItem.nullable(),
   handoff_seen: z.object({ at: z.string(), session: z.string() }).nullable(),
   preferences: z.array(dataItem),
@@ -374,6 +378,25 @@ export const syncOutput = z.object({
       where: z.enum(['pending', 'outgoing']),
     }),
   ),
+  excluded: z
+    .array(
+      z.object({
+        path: z.string(),
+        reason: z.enum(['too_large', 'secret', 'instruction_file', 'binary', 'invalid_name']),
+        detail: z.string(),
+      }),
+    )
+    .exactOptional(),
+  // só pela CLI (`cabecao sync`, que a tool usa em outro processo): os arquivos de tarefas fechadas apagados antes
+  pruned: z
+    .array(
+      z.object({
+        task: z.object({ id: z.string(), title: z.string(), slug: z.string(), project: z.string(), path: z.string() }),
+        path: z.string(),
+        files: z.number(),
+      }),
+    )
+    .exactOptional(),
   attempts: z.number(),
   ms: z.number(),
   branch: z.string().nullable(),

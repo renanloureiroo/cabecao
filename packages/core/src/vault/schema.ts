@@ -2,7 +2,10 @@
 import type { FrontmatterError } from '../markdown/index.ts';
 import { isUlid, normalizeNfc, toPosixPath } from '../util/index.ts';
 
-/** Os 12 tipos de nota, na ordem do doc 03: primeiro os da wiki, depois os da memória. */
+/**
+ * Os 13 tipos de nota, na ordem do doc 03: primeiro os da wiki, depois os da memória e, por último, a tarefa da área
+ * de trabalho (`work/`), que é trabalho em andamento e não memória durável.
+ */
 export const NOTE_TYPES = [
   'source',
   'concept',
@@ -16,6 +19,7 @@ export const NOTE_TYPES = [
   'fact',
   'episode',
   'handoff',
+  'task',
 ] as const;
 export type NoteType = (typeof NOTE_TYPES)[number];
 
@@ -23,7 +27,10 @@ export function isNoteType(value: unknown): value is NoteType {
   return typeof value === 'string' && (NOTE_TYPES as readonly string[]).includes(value);
 }
 
-/** Pasta de cada tipo. `episode` ainda ganha `AAAA/MM` (ver `noteDirForType`). */
+/**
+ * Pasta de cada tipo. `episode` ainda ganha `AAAA/MM` (ver `noteDirForType`); `task` mora em
+ * `work/<projeto>/<tarefa>/` (ver `taskDir`), e só as operações de trabalho a criam.
+ */
 export const NOTE_TYPE_DIRS: Readonly<Record<NoteType, string>> = {
   source: 'wiki/sources',
   concept: 'wiki/concepts',
@@ -37,28 +44,104 @@ export const NOTE_TYPE_DIRS: Readonly<Record<NoteType, string>> = {
   fact: 'memory/facts',
   episode: 'memory/episodes',
   handoff: 'memory/handoffs',
+  task: 'work',
 };
 
 /** Memórias esquecidas (`forget`) vão para cá. */
 export const ARCHIVE_DIR = 'memory/_archive';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Área de trabalho (`work/`): o trabalho em andamento, por projeto e tarefa.
+//
+//   work/<projeto>/<tarefa>/<tarefa>.md     a nota da tarefa (type: task)
+//   work/<projeto>/<tarefa>/files/...       arquivos temporários de qualquer tipo, que não são notas
+//   work/_archive/<projeto>/<tarefa>/...    tarefas fechadas, com a mesma estrutura
+//
+// `work/` NÃO entra no `noteDirs` do `.cabecao.json`: um Cabeção antigo, noutra máquina, continua abrindo o cérebro
+// (ele só não enxerga a área de trabalho). O código novo trata `work` como pasta de notas implícita (`isInNoteDirs`,
+// `listNoteFiles`), e nada dentro de `files/` é nota: não é indexado, validado nem catalogado.
+
+/** Pasta da área de trabalho. */
+export const WORK_DIR = 'work';
+/** Tarefas fechadas: contam como arquivadas, como `memory/_archive/`. */
+export const WORK_ARCHIVE_DIR = 'work/_archive';
+/** Pasta dos arquivos temporários de uma tarefa (`work/<projeto>/<tarefa>/files/`). */
+export const WORK_FILES_DIR = 'files';
+/** Pasta do projeto das tarefas de escopo `global`. */
+export const WORK_GLOBAL_PROJECT = '_global';
+/**
+ * Tamanho máximo de um arquivo de `files/` que vai para o git (5 MiB). Acima disso, o arquivo fica só no disco da
+ * máquina (vai para o `.git/info/exclude`), tanto no `work_save` quanto no sync.
+ */
+export const WORK_FILE_MAX_BYTES = 5 * 1024 * 1024;
+/** Nomes de pasta de projeto que não podem vir de um escopo (`project:_global`, `project:_archive`). */
+export const WORK_RESERVED_PROJECTS: readonly string[] = [WORK_GLOBAL_PROJECT, '_archive'];
+
+const segmentsOf = (relPath: string): string[] =>
+  toPosixPath(relPath)
+    .split('/')
+    .filter((segment) => segment !== '' && segment !== '.');
+
+/**
+ * Verdadeiro para um caminho dentro da pasta `files/` de uma tarefa, aberta (`work/<p>/<t>/files/...`) ou fechada
+ * (`work/_archive/<p>/<t>/files/...`). Só nessa posição: uma pasta `files` em outro nível de `work/` é pasta comum.
+ * Sem diferenciar maiúsculas (macOS e Windows não diferenciam, e excluir a mais é o lado seguro).
+ */
+export function isWorkFilesPath(relPath: string): boolean {
+  const segments = segmentsOf(relPath).map((segment) => segment.toLowerCase());
+  if (segments[0] !== WORK_DIR) return false;
+  const at = segments[1] === '_archive' ? 4 : 3;
+  return segments.length > at + 1 && segments[at] === WORK_FILES_DIR;
+}
+
+/** Pasta (relativa, com `/`) de uma tarefa: `work/<projeto>/<tarefa>` ou, fechada, `work/_archive/<projeto>/<tarefa>`. */
+export function taskDir(project: string, task: string, archived = false): string {
+  return `${archived ? WORK_ARCHIVE_DIR : WORK_DIR}/${project}/${task}`;
+}
+
+/** Onde mora uma tarefa, lido do caminho da nota (`work/<p>/<t>/<nome>.md`); `null` fora dessa estrutura. */
+export interface TaskLocation {
+  readonly project: string;
+  /** Slug da tarefa: o nome da pasta dela. */
+  readonly task: string;
+  readonly archived: boolean;
+  /** Pasta da tarefa, relativa e com `/`. */
+  readonly dir: string;
+}
+
+export function taskLocationOf(relPath: string): TaskLocation | null {
+  const segments = segmentsOf(relPath);
+  if (segments[0]?.toLowerCase() !== WORK_DIR) return null;
+  const archived = segments[1]?.toLowerCase() === '_archive';
+  const rest = segments.slice(archived ? 2 : 1);
+  if (rest.length !== 3 || !/\.md$/i.test(rest[2] ?? '')) return null;
+  const [project = '', task = ''] = rest;
+  return { project, task, archived, dir: segments.slice(0, -1).join('/') };
+}
+
 /** Fontes brutas e imutáveis: não seguem o esquema e são aceitas como estão. */
 export const RAW_DIR = 'raw';
 
 /**
  * Pasta padrão (relativa à raiz, com `/`) de uma nota nova. Para `episode`, `date` (`AAAA-MM-DD`, normalmente o
- * `created`) define `memory/episodes/AAAA/MM`.
+ * `created`) define `memory/episodes/AAAA/MM`. `task` não tem pasta padrão: a dela depende do projeto e da tarefa
+ * (`taskDir`), e só as operações de trabalho a criam, sempre com o caminho.
  */
 export function noteDirForType(type: NoteType, date?: string): string {
   const base = NOTE_TYPE_DIRS[type];
+  if (type === 'task') {
+    throw new RangeError('noteDirForType: uma tarefa (task) mora em work/<projeto>/<tarefa>/; use taskDir');
+  }
   if (type !== 'episode') return base;
   const match = /^(\d{4})-(\d{2})/.exec(date ?? '');
   if (match === null) throw new RangeError(`noteDirForType: episode precisa de uma data AAAA-MM-DD (${date})`);
   return `${base}/${match[1]}/${match[2]}`;
 }
 
-/** Verdadeiro para caminhos dentro de `memory/_archive/`. */
+/** Verdadeiro para caminhos dentro de `memory/_archive/` ou de `work/_archive/` (tarefas fechadas). */
 export function isArchivedPath(relPath: string): boolean {
-  return toPosixPath(relPath).startsWith(`${ARCHIVE_DIR}/`);
+  const path = toPosixPath(relPath);
+  return path.startsWith(`${ARCHIVE_DIR}/`) || path.startsWith(`${WORK_ARCHIVE_DIR}/`);
 }
 
 /** Verdadeiro para caminhos dentro de `raw/`. */
@@ -110,6 +193,8 @@ export const CANONICAL_FIELDS = [
   'predicate',
   'object',
   'scope',
+  'branch',
+  'ticket',
   'tags',
   'sources',
   'trust',
@@ -182,8 +267,14 @@ const FACT_FIELDS: NoteTypeFields = {
   ],
 };
 
+/** Tarefa: os campos de página e mais a branch e o ticket, opcionais (textos curtos, de uma linha). */
+const TASK_FIELDS: NoteTypeFields = {
+  ...PAGE_FIELDS,
+  optional: [...PAGE_FIELDS.optional, 'branch', 'ticket'],
+};
+
 export function fieldsForType(type: NoteType): NoteTypeFields {
-  return type === 'fact' ? FACT_FIELDS : PAGE_FIELDS;
+  return type === 'fact' ? FACT_FIELDS : type === 'task' ? TASK_FIELDS : PAGE_FIELDS;
 }
 
 export type NoteIssueSeverity = 'error' | 'warning';
@@ -210,6 +301,8 @@ export type NoteIssueCode =
   | 'invalid_wikilink'
   | 'invalid_fact'
   | 'rule_origin_not_human'
+  /** `branch` ou `ticket` de uma tarefa que não é um texto de uma linha. */
+  | 'invalid_task'
   | 'legacy_relations';
 
 export interface NoteIssue {
@@ -426,6 +519,16 @@ export function validateNote(note: ValidateNoteInput, config?: RelationsConfig):
     }
     if (present(fm.object) && !['string', 'number', 'boolean'].includes(typeof fm.object)) {
       add('error', 'invalid_fact', 'object', '"object" deveria ser um wikilink ou um valor simples');
+    }
+  }
+
+  if (type === 'task') {
+    for (const field of ['branch', 'ticket']) {
+      const value = fm[field];
+      if (!present(value)) continue;
+      if ((typeof value !== 'string' && typeof value !== 'number') || /[\r\n]/.test(String(value))) {
+        add('error', 'invalid_task', field, `"${field}" deveria ser um texto de uma linha`);
+      }
     }
   }
 

@@ -68,6 +68,19 @@ import type { SyncInput, SyncOutput } from './sync.ts';
 import { sync } from './sync.ts';
 import type { ListOperationsInput, ListOperationsOutput, UndoInput, UndoOutput } from './undo.ts';
 import { listOperations, undo } from './undo.ts';
+import type {
+  WorkCloseInput,
+  WorkCloseOutput,
+  WorkListInput,
+  WorkListOutput,
+  WorkPruneInput,
+  WorkPruneOutput,
+  WorkSaveInput,
+  WorkSaveOutput,
+  WorkStartInput,
+  WorkStartOutput,
+} from './work.ts';
+import { workClose, workList, workPrune, workSave, workStart } from './work.ts';
 import type { PatchPageInput, RememberInput, WriteOutput, WritePageInput } from './write.ts';
 import { patchPage, writePage } from './write.ts';
 
@@ -156,6 +169,23 @@ export interface Brain {
   relate(input: RelateInput, options?: ConfirmOptions): Promise<RelateOutput>;
   /** Passagem de bastão: o handoff (com validade) e, se a sessão fez algo, o episódio, num commit. */
   handoffSave(input: HandoffSaveInput): Promise<HandoffSaveOutput>;
+  /**
+   * Abre ou retoma uma tarefa da área de trabalho (`work/<projeto>/<tarefa>/`): retoma pela tarefa, pelo ticket ou
+   * pela branch, sem gravar nada; cria (num commit) quando vem `title`; sem nenhum dos dois, devolve a lista para
+   * escolher. Marca a tarefa como ativa da sessão (estado local).
+   */
+  workStart(input: WorkStartInput): Promise<WorkStartOutput>;
+  /**
+   * O ponto de controle da tarefa: atualiza as seções da nota e leva os arquivos de `files/` que mudaram, num commit.
+   * Arquivo grande demais ou com possível segredo fica fora (`files_skipped`). Sem mudança, não commita.
+   */
+  workSave(input: WorkSaveInput): Promise<WorkSaveOutput>;
+  /** Fecha a tarefa: aplica o estado final, marca a validade e move a pasta para `work/_archive/`, num commit. */
+  workClose(input: WorkCloseInput): Promise<WorkCloseOutput>;
+  /** As tarefas (abertas; com `include_closed`, também as fechadas), mais recentes primeiro. Só lê. */
+  workList(input?: WorkListInput): Promise<WorkListOutput>;
+  /** Apaga da árvore a pasta `files/` das tarefas fechadas cujo prazo passou, num commit. */
+  workPrune(input?: WorkPruneInput): Promise<WorkPruneOutput>;
   /**
    * Registra uma fonte em `raw/` (`trust: low`) e devolve o plano de ingestão para o agente executar. `path` só de
    * dentro do cérebro; `options` é só para a CLI (um arquivo que o usuário indicou).
@@ -321,6 +351,11 @@ export async function openBrain(root: string, options: OpenBrainOptions): Promis
     patchPage: (input, options) => patchPage(ctx, input, options),
     relate: (input, options) => relate(ctx, input, options),
     handoffSave: (input) => handoffSave(ctx, input),
+    workStart: (input) => workStart(ctx, input),
+    workSave: (input) => workSave(ctx, input),
+    workClose: (input) => workClose(ctx, input),
+    workList: (input) => workList(ctx, input),
+    workPrune: (input) => workPrune(ctx, input),
     ingest: (input, options) => ingest(ctx, input, options),
     forget: (input, options) => forget(ctx, input, options),
     consolidate: (input) => consolidate(ctx, input),

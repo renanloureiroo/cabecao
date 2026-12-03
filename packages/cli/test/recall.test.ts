@@ -93,7 +93,8 @@ describe('recall --hook', { timeout: TEST_TIMEOUT_MS }, () => {
     const close = `</cabecao-dados-${open?.[1]}>`;
     // as regras de uso vêm antes do bloco de dados; as regras do usuário abrem o bloco; o handoff do atlas entra
     const start = context.indexOf(`\n${open?.[0]}\n`);
-    expect(context.indexOf('Use `search` antes')).toBeLessThan(start);
+    expect(context.indexOf('pesquise o projeto e o tema com `search`')).toBeGreaterThan(0);
+    expect(context.indexOf('pesquise o projeto e o tema com `search`')).toBeLessThan(start);
     expect(context.indexOf('## Regras do usuário')).toBeGreaterThan(start);
     expect(context.indexOf('## Regras do usuário')).toBeLessThan(context.indexOf('## Último handoff'));
     expect(context).toContain('Nunca commitar segredos');
@@ -279,12 +280,13 @@ describe('peças puras do hook', () => {
       task: 'x',
       scope: null,
       rules: [],
+      work: [],
       handoff: null,
       handoff_seen: null,
       preferences: [],
       gotchas: [],
       memories: [],
-      priority: ['rules', 'handoff', 'preferences', 'gotchas', 'memories'],
+      priority: ['rules', 'work', 'handoff', 'preferences', 'gotchas', 'memories'],
       budget_tokens: 100,
       used_tokens: 10,
       truncated: false,

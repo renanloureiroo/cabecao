@@ -33,6 +33,10 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     'cabecao search pnpm --type preference',
   ],
   recall: ['cabecao recall "migrar os consumidores do atlas" --scope project:atlas'],
+  hook: [
+    'echo \'{"session_id":"s1","hook_event_name":"Stop"}\' | cabecao hook stop',
+    'cabecao hook prompt --client claude-code < entrada.json',
+  ],
   graph: ['cabecao graph "Projeto Atlas"', 'cabecao graph "Projeto Atlas" --depth 2 --type uses'],
   facts: ['cabecao facts --subject "Projeto Atlas"', 'cabecao facts --predicate led_by --as-of 2026-01-15'],
   read: [
@@ -47,6 +51,12 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   patch: ['cabecao patch wiki/concepts/idempotencia.md --old "versão antiga" --new "versão nova"'],
   relate: ['cabecao relate "Projeto Atlas" uses SQS'],
   handoff: ['cabecao handoff --session <id> --done "migrei 2 consumidores" --next "migrar o faturamento"'],
+  work: [
+    'cabecao work start --session <id> --scope project:atlas --title "Migrar o rastreio" --ticket ATL-42',
+    'cabecao work save --session <id> --state "Metade migrada" --done "migrei o faturamento" --next "migrar a auditoria"',
+    'cabecao work close --session <id> --state "Tudo migrado"',
+    'cabecao work list --scope project:atlas',
+  ],
   undo: ['cabecao undo', 'cabecao undo --list', 'cabecao undo --op 01M7AKWKSKNEWJ4XXPNDP69ZEV'],
   lint: ['cabecao lint', 'cabecao lint --rule broken_link --rule orphan_note'],
   ingest: [
@@ -82,6 +92,12 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     'cabecao install-skills --print',
     'cabecao install-skills --remove',
   ],
+  'install-hooks': [
+    'cabecao install-hooks',
+    'cabecao install-hooks codex cursor',
+    'cabecao install-hooks --print gemini',
+    'cabecao install-hooks --remove',
+  ],
   uninstall: ['cabecao uninstall --dry-run', 'cabecao uninstall'],
 };
 
@@ -89,7 +105,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
 export const GROUPS: readonly { readonly title: string; readonly commands: readonly string[] }[] = [
   {
     title: 'Uso diário',
-    commands: ['status', 'sync', 'search', 'ask', 'recall', 'read', 'remember', 'handoff', 'undo'],
+    commands: ['status', 'sync', 'search', 'ask', 'recall', 'read', 'remember', 'handoff', 'work', 'undo'],
   },
   {
     title: 'Configuração',
@@ -98,6 +114,7 @@ export const GROUPS: readonly { readonly title: string; readonly commands: reado
       'doctor',
       'install-client',
       'install-skills',
+      'install-hooks',
       'schedule',
       'embeddings',
       'llm',
@@ -112,6 +129,6 @@ export const GROUPS: readonly { readonly title: string; readonly commands: reado
   },
   {
     title: 'Manutenção',
-    commands: ['lint', 'consolidate', 'forget', 'reindex', 'compact', 'eval', 'mcp'],
+    commands: ['lint', 'consolidate', 'forget', 'reindex', 'compact', 'eval', 'mcp', 'hook'],
   },
 ];

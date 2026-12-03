@@ -82,6 +82,19 @@ export interface SyncConflict {
   readonly reason?: string;
 }
 
+/**
+ * Um arquivo temporário de tarefa que o sync deixou fora do git: a mesma guarda do `work_save`
+ * (`sync/work-guard.ts`). `invalid_name`: caractere de controle no nome; `instruction_file`: nome de arquivo de
+ * instrução de cliente de IA; `too_large`: acima do limite; `binary`: binário que o scanner não lê e que não é mídia;
+ * `secret`: possível segredo.
+ */
+export interface SyncExcluded {
+  readonly path: string;
+  readonly reason: 'too_large' | 'secret' | 'instruction_file' | 'binary' | 'invalid_name';
+  /** Tamanho, regra e linha do achado, formato do binário...; o segredo nunca aparece. */
+  readonly detail: string;
+}
+
 /** Onde o scanner achou um possível segredo. O segredo em si nunca aparece aqui. */
 export interface SecretLocation {
   readonly path: string;
@@ -161,6 +174,11 @@ export interface SyncResult {
   changedPaths: string[];
   /** Presente quando o scanner bloqueou o sync. */
   secrets?: SecretLocation[];
+  /**
+   * Arquivos temporários de tarefa (`work/<p>/<t>/files/...`) não rastreados que ficaram fora do commit (grandes demais
+   * ou com possível segredo): foram para o `.git/info/exclude` desta máquina. Não bloqueiam o sync.
+   */
+  excluded?: SyncExcluded[];
   /** Ciclos fetch → integra → envia; passa de 1 quando o envio foi recusado ou um arquivo mudou no meio. */
   attempts: number;
   ms: number;

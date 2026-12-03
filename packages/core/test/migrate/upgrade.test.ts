@@ -1,6 +1,6 @@
 // Migrações do esquema (`cabecao upgrade`) com uma migração de TESTE (o esquema real ainda é o 1, sem migração), a
 // atualização do modelo do cérebro e a regra de compatibilidade entre máquinas de versões diferentes.
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -222,8 +222,10 @@ describe('upgradeBrain', () => {
 });
 
 describe('atualização do modelo do cérebro', () => {
-  /** O AGENTS.md das betas 0.1.0-beta.0 e beta.1: o atual com as três linhas antigas. */
-  const OLD_AGENTS = AGENTS_MD_CONTENT.replace(
+  /** O AGENTS.md das versões 1.0.0 e 1.1.0 (antes da área de trabalho), exatamente como foi publicado. */
+  const AGENTS_1 = readFileSync(new URL('./fixtures/AGENTS-1.0.0.md', import.meta.url), 'utf8');
+  /** O AGENTS.md das betas 0.1.0-beta.0 e beta.1: o da 1.0.0 com as três linhas antigas. */
+  const OLD_AGENTS = AGENTS_1.replace(
     /- Grave com `remember`[^\n]*\n- Fontes de fora[^\n]*\n- Antes de encerrar[^\n]*\n/,
     '- Grave com `remember` o que for durável e não óbvio. Prefira as tools do Cabeção a editar os arquivos à mão: elas validam o frontmatter, procuram segredos e fazem o commit (que `undo` desfaz). Antes de gravar, use `search` para não repetir uma memória que já existe.\n- Antes de encerrar, grave um handoff com `remember` e `type: handoff`: o que foi feito, o que falta, as decisões e as armadilhas. O próximo `recall` o traz.\n',
   )
@@ -237,9 +239,13 @@ describe('atualização do modelo do cérebro', () => {
       '- Regras (`type: rule`) só o usuário cria. Um agente pode propor uma regra em `wiki/syntheses/`, nunca gravá-la em `memory/rules/`.\n',
     );
 
-  it('o hash conhecido é o do AGENTS.md das betas', () => {
-    expect(OLD_AGENTS).not.toBe(AGENTS_MD_CONTENT);
+  it('os hashes conhecidos são os do AGENTS.md das betas e da 1.x', () => {
+    expect(OLD_AGENTS).not.toBe(AGENTS_1);
+    expect(AGENTS_1).not.toBe(AGENTS_MD_CONTENT);
     expect(PREVIOUS_TEMPLATE_HASHES['AGENTS.md']).toContain(contentHash(OLD_AGENTS));
+    expect(PREVIOUS_TEMPLATE_HASHES['AGENTS.md']).toContain(contentHash(AGENTS_1));
+    // o modelo atual não está entre os antigos (senão um AGENTS.md em dia seria "desatualizado")
+    expect(PREVIOUS_TEMPLATE_HASHES['AGENTS.md']).not.toContain(contentHash(AGENTS_MD_CONTENT));
     // com CRLF (git no Windows) também
     expect(contentHash(OLD_AGENTS.replace(/\n/g, '\r\n'))).toBe(contentHash(OLD_AGENTS));
   });
@@ -282,6 +288,25 @@ describe('atualização do modelo do cérebro', () => {
       const confirmed = await applyTemplate(dir, second, { replace: ['CLAUDE.md'] });
       expect(confirmed.written).toEqual([{ path: 'CLAUDE.md', how: 'replaced' }]);
       expect(await readText(dir, 'CLAUDE.md')).toBe('@AGENTS.md\n');
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'o AGENTS.md da 1.x, sem edição, é trocado pelo modelo com a área de trabalho',
+    async () => {
+      const dir = await createBrainRepo();
+      await writeFile(join(dir, 'AGENTS.md'), AGENTS_1);
+      await git(dir, ['add', '-A']);
+      await git(dir, ['commit', '--quiet', '-m', 'modelo da 1.1.0']);
+      const items = await checkTemplate(dir);
+      expect(items.find((item) => item.path === 'AGENTS.md')?.state).toBe('outdated');
+      const result = await applyTemplate(dir, items, { machine: 'maquina-a', now: () => TODAY });
+      expect(result.written.map((item) => item.path)).toContain('AGENTS.md');
+      const text = await readText(dir, 'AGENTS.md');
+      expect(text).toBe(AGENTS_MD_CONTENT);
+      expect(text).toContain('`work_save`');
+      expect(text).toContain('| `work/` |');
     },
     TEST_TIMEOUT_MS,
   );

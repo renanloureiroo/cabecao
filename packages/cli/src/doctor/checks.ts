@@ -5,6 +5,8 @@ import type { ClientId } from '../install-client/clients.ts';
 import type { PluginState } from '../install-client/plugin.ts';
 import { pluginActive } from '../install-client/plugin.ts';
 import type { ClientRegistration } from '../install-client/register.ts';
+import type { HookFileState } from '../install-hooks/edit.ts';
+import type { HookInstallClientId } from '../install-hooks/targets.ts';
 import type { InstallState } from '../skills/install.ts';
 import { formatAge, formatWhen, plural } from '../text.ts';
 
@@ -142,10 +144,27 @@ export interface DoctorFacts {
   clients?:
     | { kind: 'skipped' }
     | { kind: 'read'; detected: readonly ClientId[]; registrations: ClientRegistration[]; plugin?: PluginState };
+  /** Os hooks do Cabeção nos clientes (`install-hooks`). */
+  hooks?: HooksFact;
   /** As skills que o Cabeção instalou (`install-skills`). */
   skills?: { kind: 'read'; installs: readonly InstallState[] } | { kind: 'error'; message: string };
   schedule?: ScheduleFact;
 }
+
+/** Os hooks do Cabeção (`install-hooks`) por cliente: os detectados e os que têm algum. */
+export type HooksFact =
+  | {
+      kind: 'read';
+      clients: readonly ({
+        id: HookInstallClientId;
+        label: string;
+        /** As CLIs apontadas pelos hooks que não aceitam o comando gravado (`hook --client <id>`), com o motivo. */
+        broken?: readonly string[];
+      } & HookFileState)[];
+      /** O plugin do Cabeção está ligado no Claude Code (ele já traz os hooks). */
+      pluginActive: boolean;
+    }
+  | { kind: 'error'; message: string };
 
 /** Uma verificação: devolve `null` quando não se aplica (fato não coletado, outro sistema). */
 export type Check = (facts: DoctorFacts) => CheckResult | null;
@@ -706,6 +725,92 @@ export const checkClaudePlugin: Check = (facts) => {
   return { id: 'claude-plugin', title, status: 'ok', message: `instalado e ligado${version}` };
 };
 
+/**
+ * Os hooks do Cabeção nos clientes (`install-hooks`): em dia com este cérebro e esta instalação? Avisa do hook em dobro
+ * (plugin do Claude Code ligado E hooks no settings.json) e do hook que aponta para um Node ou um Cabeção que não existe
+ * mais (o cliente roda o comando e ele falha: o Cabeção nunca quebra a sessão, mas a cobrança some).
+ */
+export const checkHooks: Check = (facts) => {
+  const { hooks } = facts;
+  if (hooks === undefined) return null;
+  const title = 'Hooks do Cabeção';
+  if (hooks.kind === 'error') {
+    return { id: 'hooks', title, status: 'warn', message: `não consegui ler: ${hooks.message}` };
+  }
+  const installed = hooks.clients.filter((client) => client.state !== 'missing');
+  const viaPlugin = (id: string) => id === 'claude-code' && hooks.pluginActive;
+  const items = hooks.clients.map((client) => {
+    const state =
+      client.state === 'current'
+        ? `em dia (${client.events.join(', ')})`
+        : client.state === 'different'
+          ? 'instalados com outra configuração (outro cérebro, outro caminho ou outra versão)'
+          : client.state === 'unreadable'
+            ? 'arquivo ilegível'
+            : viaPlugin(client.id)
+              ? 'vêm do plugin'
+              : 'não instalados';
+    const trust =
+      client.id === 'codex' && client.state !== 'missing' ? '; o Codex só os roda depois de confiados em /hooks' : '';
+    return `${client.label}: ${client.path}: ${state}${trust}`;
+  });
+  const double = hooks.pluginActive && installed.some((client) => client.id === 'claude-code');
+  if (double) {
+    return {
+      id: 'hooks',
+      title,
+      status: 'warn',
+      message:
+        'o plugin do Cabeção está ligado no Claude Code E há hooks do Cabeção no settings.json: cada hook roda em dobro',
+      fix: 'Fique com o plugin: "cabecao install-hooks --remove claude-code" tira os do settings.json.',
+      items,
+    };
+  }
+  const broken = installed.filter((client) => (client.broken ?? []).length > 0);
+  if (broken.length > 0) {
+    return {
+      id: 'hooks',
+      title,
+      status: 'warn',
+      message: `os hooks rodam uma CLI do Cabeção que não aceita o comando gravado (${broken.flatMap((client) => client.broken ?? []).join('; ')}). No Claude Code, o comando que falha com o código 2 bloqueia o pedido ou a parada; nos outros clientes a linha gravada termina em "|| exit 0", mas a cobrança some. Acontece quando a instalação global é rebaixada para uma versão anterior aos hooks`,
+      fix: `Rode "cabecao install-hooks ${broken.map((client) => client.id).join(' ')}" com a versão atual (ou atualize o Cabeção).`,
+      items,
+    };
+  }
+  const gone = [...new Set(installed.flatMap((client) => client.gone ?? []))];
+  if (gone.length > 0) {
+    const ids = installed.filter((client) => (client.gone ?? []).length > 0).map((client) => client.id);
+    return {
+      id: 'hooks',
+      title,
+      status: 'warn',
+      message: `os hooks apontam para o que não existe mais (${gone.join(', ')}): o cliente roda o comando, ele falha e a cobrança some. Acontece quando o Node é removido (nvm, fnm, Volta) ou o Cabeção muda de lugar`,
+      fix: `Rode "cabecao install-hooks ${ids.join(' ')}".`,
+      items,
+    };
+  }
+  const stale = installed.filter((client) => client.state !== 'current').map((client) => client.id);
+  if (stale.length > 0) {
+    return {
+      id: 'hooks',
+      title,
+      status: 'warn',
+      message: 'há hooks do Cabeção com outra configuração que a deste cérebro e desta instalação',
+      fix: `Rode "cabecao install-hooks ${stale.join(' ')}" (só os hooks do Cabeção são trocados).`,
+      items,
+    };
+  }
+  if (installed.length === 0) {
+    return {
+      id: 'hooks',
+      title,
+      status: 'ok',
+      message: 'nenhum instalado (opcional: "cabecao install-hooks")',
+    };
+  }
+  return { id: 'hooks', title, status: 'ok', message: 'instalados e em dia', items };
+};
+
 /** As skills que o Cabeção instalou: em dia com esta versão? */
 export const checkSkills: Check = (facts) => {
   const { skills } = facts;
@@ -966,6 +1071,7 @@ export const CHECKS: readonly Check[] = [
   checkClients,
   checkClaudePlugin,
   checkSkills,
+  checkHooks,
   checkSchedule,
 ];
 

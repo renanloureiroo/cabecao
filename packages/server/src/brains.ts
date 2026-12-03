@@ -41,12 +41,16 @@ function elevatedUnavailable(): BrainError {
   );
 }
 
-/** Bloqueados sem ninguém olhando: enviar ao remoto, desfazer, passar bastão, trazer conteúdo de fora. */
+/** Bloqueados sem ninguém olhando: enviar ao remoto, desfazer, passar bastão, conteúdo de fora, área de trabalho. */
 const UNATTENDED_BLOCKED: Readonly<Record<string, string>> = {
   sync: 'sync (enviar ao remoto fica para você, depois de conferir)',
   undo: 'undo (quem desfaz é você, com "cabecao undo")',
   handoffSave: 'handoff_save (uma consolidação não deixa recado para a próxima sessão)',
   ingest: 'ingest (uma consolidação não traz conteúdo de fora)',
+  workStart: 'work_start (uma consolidação não abre nem retoma tarefa da área de trabalho)',
+  workSave: 'work_save (uma consolidação não grava o andamento de tarefa)',
+  workClose: 'work_close (fechar a tarefa é de quem trabalha nela)',
+  workPrune: 'limpeza dos arquivos de tarefas fechadas (é do sync)',
 };
 
 function blocked(what: string): BrainError {

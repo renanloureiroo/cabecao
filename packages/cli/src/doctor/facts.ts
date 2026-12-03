@@ -43,15 +43,17 @@ import { homeDir, machineConfigDir, toCliError } from '../brain.ts';
 import { embeddingProvider, embeddingsCacheDir, fakeEmbedderOn, specOf } from '../embeddings.ts';
 import { CliError } from '../errors.ts';
 import type { Location } from '../install-client/clients.ts';
-import { resolveLaunch } from '../install-client/launch.ts';
-import { claudePlugin } from '../install-client/plugin.ts';
+import { resolveCommand, resolveLaunch } from '../install-client/launch.ts';
+import { claudePlugin, pluginActive } from '../install-client/plugin.ts';
 import { detectClients, readRegistrations } from '../install-client/register.ts';
+import { readHookState } from '../install-hooks/edit.ts';
+import { desiredHooks, HOOK_INSTALL_CLIENTS, HOOK_TARGETS, isHookInstallClient } from '../install-hooks/targets.ts';
 import { channel, installMethod, upgradeCommand } from '../install-method.ts';
 import { scheduleStatus } from '../schedule/system.ts';
 import { installStates, readRegistry } from '../skills/install.ts';
 import type { CliIo } from '../types.ts';
 import { VERSION } from '../version.ts';
-import type { DoctorFacts, EmbeddingsFact, IndexFact, LockFact, ScheduleFact } from './checks.ts';
+import type { DoctorFacts, EmbeddingsFact, HooksFact, IndexFact, LockFact, ScheduleFact } from './checks.ts';
 
 export type DoctorIo = Pick<CliIo, 'env' | 'platform' | 'homedir' | 'execPath' | 'binPath' | 'exec' | 'stderr'>;
 
@@ -287,6 +289,73 @@ async function identityFact(io: DoctorIo, root: string): Promise<NonNullable<Doc
   return { kind: 'ok', ident, explicit: configured || fromEnv };
 }
 
+/** Os hooks do Cabeção (`install-hooks`) nos clientes detectados e onde já houver algum. Só lê arquivos. */
+export async function hooksFact(io: DoctorIo, root: string): Promise<HooksFact> {
+  const location: Location = { platform: io.platform, env: io.env, home: homeDir(io) };
+  const detected = (await detectClients(io, location)).filter(isHookInstallClient);
+  const launches = [await resolveCommand(io, [], false), await resolveCommand(io, [], true)];
+  const clients: Extract<HooksFact, { kind: 'read' }>['clients'][number][] = [];
+  const probes = new Map<string, Promise<string | null>>();
+  for (const id of HOOK_INSTALL_CLIENTS) {
+    const target = HOOK_TARGETS[id];
+    // um caminho que o shell do cliente não cita com segurança não tem variante "em dia"
+    const variants = launches.flatMap((launch) => {
+      try {
+        return [desiredHooks(target, launch, root, io.platform)];
+      } catch {
+        return [];
+      }
+    });
+    const state = await readHookState(target, target.file(location), variants, root);
+    if (!detected.includes(id) && state.state === 'missing') continue;
+    // a CLI que cada hook roda aceita mesmo o comando gravado? Uma instalação rebaixada para uma versão sem `hook` ou
+    // sem `--client` sai com 2, e no Claude Code o código 2 bloqueia o pedido ou a parada
+    const broken: string[] = [];
+    for (const launch of state.launches ?? []) {
+      const key = `${launch.program}\0${launch.bin}\0${launch.client}`;
+      if (!probes.has(key)) probes.set(key, probeHookCli(io, launch.program, launch.bin, launch.client));
+      const problem = await probes.get(key);
+      if (problem !== null && problem !== undefined) broken.push(`${launch.bin}: ${problem}`);
+    }
+    clients.push({ id, label: target.label, ...state, ...(broken.length > 0 ? { broken } : {}) });
+  }
+  return { kind: 'read', clients, pluginActive: pluginActive(await claudePlugin(location)) };
+}
+
+/** Prazo da conferência de cada CLI apontada pelos hooks. */
+const HOOK_PROBE_TIMEOUT_MS = 15_000;
+
+/**
+ * Roda `<node> <bin> hook --help --json` e confere que a CLI tem o comando `hook`, a opção `--client` e conhece o
+ * cliente gravado. `null` quando está tudo certo; senão, o problema numa frase. Um bin que não existe é o `gone` do
+ * estado (não é rodado aqui).
+ */
+async function probeHookCli(io: DoctorIo, program: string, bin: string, client: string): Promise<string | null> {
+  if (!existsSync(bin)) return null;
+  let result: Awaited<ReturnType<DoctorIo['exec']>>;
+  try {
+    result = await io.exec(program, [bin, 'hook', '--help', '--json'], { timeoutMs: HOOK_PROBE_TIMEOUT_MS });
+  } catch (error) {
+    return `não deu para rodar (${messageOf(error).message})`;
+  }
+  let help: unknown;
+  try {
+    help = JSON.parse(result.stdout);
+  } catch {
+    help = null;
+  }
+  const data =
+    (help as { ok?: unknown; data?: { options?: Record<string, { description?: unknown }> } } | null) ?? null;
+  if (result.code !== 0 || data?.ok !== true) return 'esta CLI não tem o comando "hook" (versão antiga?)';
+  const option = data.data?.options?.client;
+  if (option === undefined) return 'esta CLI não tem a opção --client do "hook" (versão antiga?)';
+  const description = typeof option.description === 'string' ? option.description : '';
+  if (!new RegExp(`(?:^|[^a-z-])${client.replace(/[-]/g, '\\-')}(?:[^a-z-]|$)`).test(description)) {
+    return `esta CLI não conhece o cliente "${client}" (versão antiga?)`;
+  }
+  return null;
+}
+
 async function clientFacts(io: DoctorIo, root: string): Promise<NonNullable<DoctorFacts['clients']>> {
   const location: Location = { platform: io.platform, env: io.env, home: homeDir(io) };
   const detected = await detectClients(io, location);
@@ -446,6 +515,11 @@ export async function gatherFacts(io: DoctorIo, options: GatherOptions): Promise
       facts.skills = { kind: 'read', installs: await installStates(registry) };
     } catch (error) {
       facts.skills = { kind: 'error', message: messageOf(error).message };
+    }
+    try {
+      facts.hooks = await hooksFact(io, root);
+    } catch (error) {
+      facts.hooks = { kind: 'error', message: messageOf(error).message };
     }
   }
   return facts;

@@ -81,7 +81,7 @@ It cannot:
 - create or change rules (`memory/rules/`): a rule can only be **proposed**, in a note in `wiki/syntheses/`;
 - write to `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `log.md`, and the other control files, change `raw/` sources, or save `trust: high`. In a session of yours, these actions happen with your explicit request, confirmed ([Who is human and who is an agent in the CLI](./humano-e-agente.md)); here there is nobody to confirm, so they are unavailable, not even with the token, unless you pass `--allow-elevated`;
 - write to `index.md` or outside the brain;
-- push to the remote (`sync`), undo (`undo`), leave a note for the next session (`handoff_save`), or bring in outside content (`ingest`);
+- push to the remote (`sync`), undo (`undo`), leave a note for the next session (`handoff_save`), open, save, or close a [work area](./area-de-trabalho.md) task (`work_start`, `work_save`, `work_close`), or bring in outside content (`ingest`);
 - archive notes (`forget`), unless you pass `--allow-forget`;
 - write outside the consolidation's session: every write carries its id, which is why `undo --session` reaches everything.
 

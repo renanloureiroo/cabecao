@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { lstat, readFile, readlink, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { commitPaths, GitError, headSha, statusPorcelain } from '../git/index.ts';
+import { commitPaths, excludeLocally, GitError, headSha, statusPorcelain } from '../git/index.ts';
 import {
   fetchRemoteIndex,
   INDEX_REF_PATTERN,
@@ -29,7 +29,13 @@ import {
   sanitizeMachineName,
   withLock,
 } from '../util/index.ts';
-import { readBrainConfig, SUPPORTED_SCHEMA_VERSION, VaultError, writeIndexMd } from '../vault/index.ts';
+import {
+  isWorkFilesPath,
+  readBrainConfig,
+  SUPPORTED_SCHEMA_VERSION,
+  VaultError,
+  writeIndexMd,
+} from '../vault/index.ts';
 import { CatalogCache, isCatalogNote, type NoteMeta, noteMetaFromText, renderCatalog } from './catalog.ts';
 import { keepValidConfig, loadSyncConfig, newerSchemaIn } from './config-guard.ts';
 import { commitMessage, type SyncContext } from './context.ts';
@@ -51,12 +57,14 @@ import type {
   SecretLocation,
   SyncChange,
   SyncConflict,
+  SyncExcluded,
   SyncIndexResult,
   SyncIntegration,
   SyncOptions,
   SyncResult,
   SyncStep,
 } from './types.ts';
+import { guardWorkFile } from './work-guard.ts';
 
 const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_LOCK_TIMEOUT_MS = 250;
@@ -67,6 +75,15 @@ const LOCAL_TIMEOUT_MS = 60_000;
 const WORKTREE_LOCK_TIMEOUT_MS = 30_000;
 /** Operações do git que outro cliente deixou pela metade. */
 const IN_PROGRESS = ['rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
+
+/** Por que um arquivo temporário de tarefa ficou fora do git, na mensagem do sync. */
+const EXCLUDED_TEXT: Readonly<Record<SyncExcluded['reason'], string>> = {
+  too_large: 'grande demais',
+  secret: 'possível segredo',
+  instruction_file: 'nome de arquivo de instrução de cliente de IA',
+  binary: 'binário que não é mídia',
+  invalid_name: 'caractere de controle no nome',
+};
 
 /** Encerra o sync com um resultado já preenchido (bloqueio, remoto fora do ar...). */
 class Stop extends Error {}
@@ -92,6 +109,8 @@ async function machineName(option: string | undefined): Promise<string> {
 interface PendingFile {
   readonly path: string;
   readonly change: SyncChange['change'];
+  /** Arquivo que o git ainda não rastreia (nem no índice). */
+  readonly untracked?: boolean;
   /** O arquivo existe (não foi apagado). */
   readonly present: boolean;
   /**
@@ -158,7 +177,7 @@ async function collectPending(ctx: SyncContext, notes: string[]): Promise<Pendin
           : info.size <= SMALL_FILE_BYTES
             ? await readFile(file)
             : null;
-        files.push({ path, change, present: true, data });
+        files.push({ path, change, present: true, data, untracked: untracked && path === entry.path });
       } catch (error) {
         if (isMissing(error)) {
           if (!untracked) files.push({ path, change: 'deleted', present: false, data: null });
@@ -169,6 +188,51 @@ async function collectPending(ctx: SyncContext, notes: string[]): Promise<Pendin
     }
   }
   return files;
+}
+
+/**
+ * A guarda dos arquivos temporários das tarefas (`work/<p>/<t>/files/...`): um arquivo NÃO rastreado ali que não passa
+ * na mesma guarda do `work_save` (`guardWorkFile`: nome com caractere de controle, nome de arquivo de instrução de
+ * cliente de IA, acima de `WORK_FILE_MAX_BYTES`, binário que não é mídia, possível segredo) nunca bloqueia o sync nem é
+ * commitado. Ele vai para o bloco do Cabeção no `.git/info/exclude` desta máquina (deixa de aparecer no `git status`,
+ * sob a trava das escritas) e o sync avisa. O marcador `cabecao:allow-secret` não vale ali: quem grava nessa pasta é
+ * agente. Fora dela nada muda, e um arquivo que já está no git e passa a ter segredo segue a regra de sempre
+ * (bloqueia). Não conseguir ler o arquivo também segue a regra de sempre (bloqueia), porque não se sabe o que iria para
+ * o remoto.
+ */
+async function guardWorkFiles(
+  ctx: SyncContext,
+  files: readonly PendingFile[],
+): Promise<{ kept: PendingFile[]; excluded: SyncExcluded[] }> {
+  const kept: PendingFile[] = [];
+  const excluded: SyncExcluded[] = [];
+  for (const file of files) {
+    if (!file.present || file.untracked !== true || file.unreadable !== undefined || !isWorkFilesPath(file.path)) {
+      kept.push(file);
+      continue;
+    }
+    const absolute = join(ctx.root, ...file.path.split('/'));
+    const size = file.data?.length ?? (await lstat(absolute).catch(() => null))?.size ?? 0;
+    const problem = await guardWorkFile(file.path, absolute, file.data, size);
+    if (problem === null || problem.reason === 'unreadable') {
+      kept.push(file);
+      continue;
+    }
+    excluded.push({ path: file.path, reason: problem.reason, detail: problem.detail });
+  }
+  if (excluded.length > 0) {
+    await withLock(
+      ctx.layout.worktreeLock,
+      () =>
+        excludeLocally(
+          ctx.root,
+          excluded.map((item) => item.path),
+          { timeoutMs: ctx.timeoutMs },
+        ),
+      { timeoutMs: WORKTREE_LOCK_TIMEOUT_MS },
+    );
+  }
+  return { kept, excluded };
 }
 
 /** Scanner de segredos nas edições pendentes: todos os arquivos, de qualquer tipo e tamanho. */
@@ -583,6 +647,15 @@ export async function syncBrain(root: string, options: SyncOptions = {}): Promis
       result.message =
         `${result.message} Configuração inválida nesta pasta: ${result.configProblem} Corrija o .cabecao.json.`.trim();
     }
+    const excluded = result.excluded ?? [];
+    if (excluded.length > 0) {
+      const listed = excluded
+        .slice(0, 5)
+        .map((item) => `${JSON.stringify(item.path).slice(1, -1)} (${EXCLUDED_TEXT[item.reason]})`)
+        .join('; ');
+      result.message =
+        `${result.message} ${excluded.length === 1 ? 'Um arquivo temporário de tarefa ficou' : `${excluded.length} arquivos temporários de tarefa ficaram`} fora do git, só nesta máquina (foram para o .git/info/exclude): ${listed}${excluded.length > 5 ? `; e mais ${excluded.length - 5}` : ''}.`.trim();
+    }
     try {
       state.lastSync = { at: new Date().toISOString(), status: result.status, message: result.message };
       await writeState(layout, state);
@@ -687,8 +760,11 @@ async function runSync(
     const cycle: SyncChange[] = [];
     const notes: string[] = [];
 
-    // 1. Edições feitas fora do Cabeção: scanner de segredos e um commit só.
-    const pending = await collectPending(ctx, notes);
+    // 1. Edições feitas fora do Cabeção: scanner de segredos e um commit só. Os temporários das tarefas que não
+    // passam na guarda ficam fora (só no disco desta máquina), sem bloquear.
+    const guarded = await guardWorkFiles(ctx, await collectPending(ctx, notes));
+    const pending = guarded.kept;
+    if (guarded.excluded.length > 0) result.excluded = [...(result.excluded ?? []), ...guarded.excluded];
     if (notes.length > 0) result.recovered = [...(result.recovered ?? []), ...notes];
     if (pending.length > 0) {
       const { secrets, unscannable } = await scanPending(ctx, pending);

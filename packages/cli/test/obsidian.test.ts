@@ -352,7 +352,7 @@ describe('segurança: nada disso é tool, e nenhum agente escreve configuração
   timeout: TEST_TIMEOUT_MS,
 }, () => {
   it('as tools do servidor não incluem setup, export nem upgrade', () => {
-    expect(TOOL_NAMES).toHaveLength(17);
+    expect(TOOL_NAMES).toHaveLength(20);
     for (const name of TOOL_NAMES) expect(name).not.toMatch(/obsidian|export|canvas|upgrade|migrat|dashboard|template/);
   });
 

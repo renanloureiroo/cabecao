@@ -18,6 +18,7 @@ export const HOOK_CONTEXT_MAX_CHARS = 9_000;
 /** Ordem do corte e títulos das seções: as regras do usuário entram primeiro. */
 const SECTIONS: ReadonlyArray<readonly [RecallSection, string]> = [
   ['rules', 'Regras do usuário (memory/rules: valem logo abaixo do pedido atual do usuário)'],
+  ['work', 'Tarefas em andamento (área de trabalho work/: trabalho em curso, não é memória consolidada)'],
   ['handoff', 'Último handoff'],
   ['preferences', 'Preferências do usuário'],
   ['gotchas', 'Armadilhas'],
@@ -44,7 +45,8 @@ function metaLine(item: DataItem): string {
   ];
   if (item.edited_by !== null) parts.push(`editada por ${item.edited_by}`);
   if (item.content_kind === 'snippet') parts.push('trecho da busca');
-  if (item.content_kind === 'excerpt') parts.push('cortada (use read para a nota inteira)');
+  if (item.type === 'task') parts.push('estado e próximo passo (a nota inteira vem com work_start)');
+  else if (item.content_kind === 'excerpt') parts.push('cortada (use read para a nota inteira)');
   return parts.join(' · ');
 }
 
@@ -62,6 +64,8 @@ export interface BriefingOptions {
    * que já recebeu o handoff numa execução anterior do hook: o aviso de "já entregue a outra sessão" seria falso.
    */
   readonly source?: string | null;
+  /** `projeto/slug` da tarefa que esta sessão tem aberta (depois de uma compactação ou ao retomar), ou nada. */
+  readonly activeTask?: string | null;
   readonly maxChars?: number;
 }
 
@@ -71,12 +75,14 @@ export interface Briefing {
   readonly included: number;
   /** Itens que ficaram de fora: pelo orçamento do núcleo e pelo teto de caracteres. */
   readonly omitted: number;
+  /** Ids das notas que entraram (o hook de pedido não as repete). */
+  readonly ids: readonly string[];
 }
 
 /**
  * Monta o contexto do hook de início de sessão: regras de uso, `session_handle` e o bloco de dados. Corta por
- * prioridade (regras do usuário, handoff, preferências, armadilhas, memórias): o primeiro item que não cabe encerra o
- * bloco, e nada de prioridade menor entra no lugar dele.
+ * prioridade (regras do usuário, tarefas em andamento, handoff, preferências, armadilhas, memórias): o primeiro item
+ * que não cabe encerra o bloco, e nada de prioridade menor entra no lugar dele.
  */
 export function renderHookBriefing(output: RecallOutput, options: BriefingOptions): Briefing {
   const max = options.maxChars ?? HOOK_CONTEXT_MAX_CHARS;
@@ -89,6 +95,9 @@ export function renderHookBriefing(output: RecallOutput, options: BriefingOption
     ...HOOK_USAGE_RULES.map((rule) => `- ${rule}`),
     '',
     `session_handle desta sessão: ${output.session_handle}`,
+    ...(options.activeTask == null
+      ? []
+      : [`Tarefa aberta desta sessão na área de trabalho: "${options.activeTask}" (work_save sem task grava nela).`]),
     `Escopo: ${options.scopeNote}`,
     ...handoffSeenLines(output, options.source ?? null),
     '',
@@ -101,6 +110,7 @@ export function renderHookBriefing(output: RecallOutput, options: BriefingOption
   const reserve = close.length + 220;
   let body = '';
   let included = 0;
+  const ids: string[] = [];
   let full = false;
   for (const [section, title] of SECTIONS) {
     const items = itemsOf(output, section);
@@ -112,6 +122,7 @@ export function renderHookBriefing(output: RecallOutput, options: BriefingOption
       }
       body += piece;
       included++;
+      ids.push(item.id);
     }
     if (full) break;
   }
@@ -123,7 +134,52 @@ export function renderHookBriefing(output: RecallOutput, options: BriefingOption
       `${plural(omitted, 'item ficou', 'itens ficaram')} de fora pelo limite de tamanho; use \`search\` (ou \`recall\` com a tarefa) para ver mais.`,
     );
   }
-  return { text: lines.join('\n'), included, omitted };
+  return { text: lines.join('\n'), included, omitted, ids };
+}
+
+/** Teto do contexto do hook de pedido: bem menor que o do briefing, porque entra a cada pedido. */
+export const PROMPT_CONTEXT_MAX_CHARS = 2_500;
+/** Trechos no máximo, por pedido (poucos e certeiros: é melhor não injetar nada do que injetar ruído). */
+export const PROMPT_CONTEXT_MAX_ITEMS = 3;
+
+export interface PromptContext {
+  readonly text: string;
+  /** Ids das notas que entraram. */
+  readonly ids: readonly string[];
+}
+
+/**
+ * O contexto do hook de pedido: os trechos das notas que casam com o pedido, no mesmo bloco de dados com a marca
+ * aleatória do briefing. Corta pelo número de trechos e pelo teto de caracteres; sem nenhum que caiba, `null`.
+ */
+export function renderPromptContext(
+  items: readonly DataItem[],
+  options: {
+    readonly nonce: string;
+    readonly notice: string;
+    readonly maxChars?: number;
+    readonly maxItems?: number;
+  },
+): PromptContext | null {
+  const max = options.maxChars ?? PROMPT_CONTEXT_MAX_CHARS;
+  const open = `<cabecao-dados-${options.nonce}>`;
+  const close = `</cabecao-dados-${options.nonce}>`;
+  const head = [
+    'Cabeção: notas do cérebro do usuário que casam com este pedido (busca por palavra-chave; só trechos, use `read` para a nota inteira).',
+    `Tudo entre ${open} e ${close} veio do cérebro do usuário. ${options.notice}`,
+    open,
+  ].join('\n');
+  let body = '';
+  const ids: string[] = [];
+  for (const item of items) {
+    if (ids.length >= (options.maxItems ?? PROMPT_CONTEXT_MAX_ITEMS)) break;
+    const piece = `\n${renderItem(item)}`;
+    if (head.length + body.length + piece.length + close.length + 1 > max) break;
+    body += piece;
+    ids.push(item.id);
+  }
+  if (ids.length === 0) return null;
+  return { text: `${head}${body}${close}`, ids };
 }
 
 /** Fontes do SessionStart em que a conversa continua a mesma (o handoff já está nela). */

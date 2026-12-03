@@ -64,6 +64,7 @@ export type {
   NoteType,
   NoteTypeFields,
   RelationsConfig,
+  TaskLocation,
   TrustLevel,
   ValidateNoteInput,
 } from './schema.ts';
@@ -86,6 +87,7 @@ export {
   isValidOrigin,
   isValidScope,
   isWikilinkText,
+  isWorkFilesPath,
   linkListFields,
   NOTE_TYPE_DIRS,
   NOTE_TYPES,
@@ -95,7 +97,15 @@ export {
   relationTypes,
   SUPERSEDE_FIELDS,
   TRUST_LEVELS,
+  taskDir,
+  taskLocationOf,
   validateNote,
+  WORK_ARCHIVE_DIR,
+  WORK_DIR,
+  WORK_FILE_MAX_BYTES,
+  WORK_FILES_DIR,
+  WORK_GLOBAL_PROJECT,
+  WORK_RESERVED_PROJECTS,
 } from './schema.ts';
 export type { FrontmatterEdit, SerializeOptions } from './serialize.ts';
 export { editFrontmatterText, serializeFrontmatter, serializeNote } from './serialize.ts';

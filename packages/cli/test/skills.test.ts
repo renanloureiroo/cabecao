@@ -5,6 +5,7 @@
 // diz. É a garantia de que as skills não ensinam nada quebrado.
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ASK_TOOL_NAME, TOOL_NAMES } from '@cabecao/server';
@@ -160,6 +161,10 @@ const FIXED: Readonly<Record<string, string>> = {
   '<o que falta, em ordem>': 'migrar o rastreio',
   '<decisão e o porquê>': 'lotes de 25 porque reduz o custo',
   '<armadilha encontrada>': 'limpar o banco antes dos testes',
+  '<onde o trabalho está agora>': 'metade dos consumidores migrada',
+  '<o próximo passo>': 'migrar a auditoria',
+  '<o que descobriu>': 'o rastreio lê em lotes de 10',
+  '<estado final>': 'todos os consumidores migrados',
 };
 
 const LOTE =
@@ -346,8 +351,63 @@ describe('agente falso: roda o que as skills mandam', { timeout: TEST_TIMEOUT_MS
     expect(note).toContain('com espera longa (long polling)');
   });
 
-  it('cabecao-passar-bastao: handoff gravado com o session_handle; sync responde com o status', async () => {
-    const [handoff = [], sync = []] = skill('cabecao-passar-bastao');
+  it('cabecao-trabalho: start lista e cria, save grava o avanço com o arquivo de files/, close arquiva', async () => {
+    const [start = [], save = [], close = []] = skill('cabecao-trabalho');
+    const [choose, create] = start;
+    if (choose === undefined || create === undefined) throw new Error('blocos do work start');
+    const listed = await agent('cabecao-trabalho', choose);
+    expect(listed.code, JSON.stringify(listed.json)).toBe(0);
+    expect(listed.data.status).toBe('choose');
+    const created = await agent('cabecao-trabalho', create);
+    expect(created.code, JSON.stringify(created.json)).toBe(0);
+    expect(created.data).toMatchObject({ status: 'created', path: expect.stringMatching(/^work\/atlas\//) });
+    const filesDir = created.data.files_dir as string;
+    await writeFile(join(filesDir, 'rascunho.md'), 'rascunho da migração\n');
+    for (const entry of save) {
+      const out = await agent('cabecao-trabalho', entry);
+      expect(out.code, JSON.stringify(out.json)).toBe(0);
+      expect(out.data.changed).toBe(true);
+      expect(out.data.files_committed).toEqual([expect.stringMatching(/files\/rascunho\.md$/)]);
+    }
+    const note = await readNote(brain, created.data.path as string);
+    expect(note).toContain('metade dos consumidores migrada');
+    expect(note).toContain('o rastreio lê em lotes de 10');
+    for (const entry of close) {
+      const out = await agent('cabecao-trabalho', entry);
+      expect(out.code, JSON.stringify(out.json)).toBe(0);
+      expect(out.data.consolidate).toMatchObject({ findings: ['o rastreio lê em lotes de 10'] });
+    }
+  });
+
+  it('cabecao-passar-bastao: work save e work close na tarefa aberta; handoff sem tarefa; sync responde', async () => {
+    const [save = [], close = [], handoff = [], sync = []] = skill('cabecao-passar-bastao');
+    // uma tarefa aberta nesta sessão (é o que a skill cabecao-trabalho faz no começo)
+    const opened = await m.cabecao([
+      'work',
+      'start',
+      '--session',
+      state.session ?? 'sem-sessao',
+      '--scope',
+      'project:atlas',
+      '--title',
+      'Passar o bastão',
+      '--brain',
+      brain,
+      '--json',
+      '--as',
+      'agente-de-teste',
+    ]);
+    expect(JSON.parse(opened.stdout).data.status).toBe('created');
+    for (const entry of save) {
+      const out = await agent('cabecao-passar-bastao', entry);
+      expect(out.code, JSON.stringify(out.json)).toBe(0);
+      expect(out.data).toMatchObject({ changed: true, task: { path: expect.stringMatching(/passar-o-bastao/) } });
+    }
+    for (const entry of close) {
+      const out = await agent('cabecao-passar-bastao', entry);
+      expect(out.code, JSON.stringify(out.json)).toBe(0);
+      expect(out.data).toMatchObject({ task: { path: expect.stringMatching(/^work\/_archive\//) } });
+    }
     for (const entry of handoff) {
       const out = await agent('cabecao-passar-bastao', entry);
       expect(out.code, JSON.stringify(out.json)).toBe(0);

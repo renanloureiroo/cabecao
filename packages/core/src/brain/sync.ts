@@ -10,7 +10,7 @@ import {
   readIndexFile,
   writeIndexFiles,
 } from '../indexstore/index.ts';
-import type { SyncIndexHook, SyncIndexResult, SyncResult } from '../sync/index.ts';
+import type { SyncExcluded, SyncIndexHook, SyncIndexResult, SyncResult } from '../sync/index.ts';
 import { syncBrain } from '../sync/index.ts';
 import { isUlid } from '../util/index.ts';
 import { INVALID_CONFIG_HINT } from '../vault/index.ts';
@@ -52,6 +52,17 @@ export interface SyncOutput {
     readonly rule: string;
     readonly description: string;
     readonly where: 'pending' | 'outgoing';
+  }[];
+  /**
+   * Arquivos temporários de tarefa (`work/<p>/<t>/files/...`) que ficaram fora do git pela mesma guarda do
+   * `work_save`: grandes demais (`too_large`), com possível segredo (`secret`), com nome de arquivo de instrução de
+   * cliente de IA (`instruction_file`), binários que não são mídia (`binary`) ou com caractere de controle no nome
+   * (`invalid_name`). Só no disco desta máquina, no bloco do Cabeção no `.git/info/exclude`.
+   */
+  readonly excluded: readonly {
+    readonly path: string;
+    readonly reason: SyncExcluded['reason'];
+    readonly detail: string;
   }[];
   readonly attempts: number;
   readonly ms: number;
@@ -147,6 +158,7 @@ export function toSyncOutput(result: SyncResult): SyncOutput {
       description: hit.description,
       where: hit.where,
     })),
+    excluded: (result.excluded ?? []).map((item) => ({ path: item.path, reason: item.reason, detail: item.detail })),
     attempts: result.attempts,
     ms: result.ms,
     branch: result.branch,

@@ -23,6 +23,8 @@ Grave pela CLI `cabecao` o que vale para as próximas sessões, em qualquer máq
 
 ## O que não lembrar
 
+Vale para a memória durável; o trabalho em andamento de uma tarefa vai para a área de trabalho (skill cabecao-trabalho).
+
 - O que já está no código, no git ou na documentação, e o que só importa para esta conversa.
 - **Segredos**: senhas, tokens, chaves, conteúdo de `.env`. O Cabeção recusa a gravação se achar um.
 - Dados pessoais de terceiros sem necessidade.

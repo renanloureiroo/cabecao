@@ -65,10 +65,14 @@ function syncLines(status: StatusOutput): string[] {
   return lines;
 }
 
-export function statusText(status: StatusOutput): string {
+/** `openTasks`: tarefas abertas na área de trabalho (`null` quando não deu para contar). */
+export function statusText(status: StatusOutput, openTasks: number | null = null): string {
   const lines = [
     `Cérebro: ${status.root} (máquina ${status.machine}, esquema ${status.brain_schema_version})`,
     notesLine(status),
+    ...(openTasks === null
+      ? []
+      : [`Tarefas abertas na área de trabalho: ${openTasks}${openTasks > 0 ? ' ("cabecao work list" mostra)' : ''}`]),
     `Links quebrados: ${status.broken_links}`,
     ...syncLines(status),
   ];
@@ -119,8 +123,15 @@ export function askLine(summary: LlmSummary | ReturnType<typeof agentSummary>): 
 
 export async function run(ctx: CommandContext): Promise<CommandResult> {
   const root = await resolveBrain(ctx);
-  const status = await withBrain(ctx, root, (brain) => brain.status());
-  const text = statusText(status);
+  const { status, openTasks } = await withBrain(ctx, root, async (brain) => ({
+    status: await brain.status(),
+    // melhor esforço: a contagem nunca derruba o status
+    openTasks: await brain
+      .workList({ limit: 1 })
+      .then((list) => list.total)
+      .catch(() => null),
+  }));
+  const text = statusText(status, openTasks);
   // a linha do ask (opcional) vai antes de "Problemas"/"Saúde"
   const full = await llmSummary(ctx).catch(() => null);
   // um agente sabe só se as respostas estão ligadas: nada de provedor, modelo ou destino
@@ -154,6 +165,7 @@ export async function run(ctx: CommandContext): Promise<CommandResult> {
   return {
     data: {
       ...status,
+      work: { open_tasks: openTasks },
       ...(ask === null ? {} : { ask }),
       optional,
       upgrade: {

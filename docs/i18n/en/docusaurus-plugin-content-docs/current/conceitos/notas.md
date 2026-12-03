@@ -1,12 +1,12 @@
 ---
 title: Note types and frontmatter
-description: The 12 note types, what each one is for and the frontmatter Cabeção writes.
+description: The 13 note types, what each one is for and the frontmatter Cabeção writes.
 sidebar_position: 2
 ---
 
 Every note is a `.md` file with a YAML frontmatter block at the top. The `type` field says what the note is and, therefore, which folder it lives in.
 
-## The 12 types
+## The 13 types
 
 | `type` | Folder | What for |
 | --- | --- | --- |
@@ -22,6 +22,7 @@ Every note is a `.md` file with a YAML frontmatter block at the top. The `type` 
 | `fact` | `memory/facts/` | An atomic fact (subject, predicate, object) with a validity period |
 | `episode` | `memory/episodes/AAAA/MM/` | The record of something that happened on a date |
 | `handoff` | `memory/handoffs/` | The end of a session: what was done, what is left, where it stopped |
+| `task` | `work/<project>/<task>/` | A task in progress in the [work area](../guias/area-de-trabalho.md): state, next step, findings, journal. **Only the `work_start`, `work_save`, and `work_close` tools (or `cabecao work`) write it** |
 
 ## A wiki note
 
@@ -77,6 +78,45 @@ updated: 2026-09-01
 ---
 Bruno Tavares lidera o Projeto Atlas desde setembro de 2026.
 ```
+
+## A task
+
+A task note has the fields of a regular note plus two optional ones: `branch` (the git branch where the work happens) and `ticket` (the ticket, such as `ATL-42`, which also goes into `aliases` so search finds it). The body has sections with fixed headings (in Portuguese), which `work_save` replaces or appends to:
+
+```markdown
+---
+id: 01M8WXVDPGX770XHSF870R5MVS
+type: task
+title: Migrar o rastreio para o SQS
+aliases: [ATL-42]
+scope: project:atlas
+branch: feat/rastreio-sqs
+ticket: ATL-42
+tags: []
+sources: []
+trust: medium
+origin: agent:claude-code
+created: 2026-12-03
+updated: 2026-12-03
+---
+# Migrar o rastreio para o SQS
+
+Ticket: ATL-42 · Branch: feat/rastreio-sqs
+
+## Objetivo
+
+Trocar o RabbitMQ pelo SQS nos consumidores de rastreio, sem perder mensagens.
+
+## Estado
+
+Consumidor de faturamento migrado e em produção; falta o de auditoria.
+
+## Próximo passo
+
+- Migrar o consumidor de auditoria
+```
+
+An open task has no `valid_until`. When it is closed, it gets `valid_until` (the closing day) and `expires_at` (30 days later, the deadline for its temporary files) and moves to `work/_archive/`. The whole cycle is in [Work area](../guias/area-de-trabalho.md).
 
 ## Fields Cabeção takes care of
 

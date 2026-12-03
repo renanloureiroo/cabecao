@@ -27,6 +27,7 @@ const COMMANDS = [
   'forget',
   'consolidate',
   'recall',
+  'hook',
   'schedule',
   'read',
   'remember',
@@ -34,12 +35,14 @@ const COMMANDS = [
   'patch',
   'relate',
   'handoff',
+  'work',
   'obsidian',
   'export',
   'upgrade',
   'ask',
   'llm',
   'install-skills',
+  'install-hooks',
   'uninstall',
 ];
 /** Palavras que seguem "cabecao" em prosa ("o cabecao precisa de..."), não comandos. */

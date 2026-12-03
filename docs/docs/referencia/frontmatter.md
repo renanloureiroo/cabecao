@@ -11,7 +11,7 @@ O frontmatter é o bloco YAML entre `---` no topo da nota. O Cabeção grava os 
 | Campo | Formato | Notas |
 | --- | --- | --- |
 | `id` | ULID: 26 caracteres em maiúsculas | Preenchido pelo Cabeção numa gravação. Não muda se a nota for renomeada. Opcional numa nota escrita à mão |
-| `type` | um dos 12 tipos | `source`, `concept`, `entity`, `decision`, `synthesis`, `rule`, `preference`, `gotcha`, `procedure`, `fact`, `episode`, `handoff` |
+| `type` | um dos 13 tipos | `source`, `concept`, `entity`, `decision`, `synthesis`, `rule`, `preference`, `gotcha`, `procedure`, `fact`, `episode`, `handoff`, `task` |
 | `title` | texto | Obrigatório, menos em `fact` |
 | `aliases` | lista de textos | Outros nomes da nota, como no Obsidian. Também servem para achar menções sem link |
 
@@ -24,6 +24,17 @@ Só em `type: fact`, e obrigatórios nele.
 | `subject` | wikilink | `"[[Projeto Atlas]]"` |
 | `predicate` | identificador em minúsculas, com `_` | `led_by`, `uses_queue` |
 | `object` | wikilink ou valor simples (texto, número, booleano) | `"[[Bruno Tavares]]"` |
+
+## Tarefas
+
+Só em `type: task`, e opcionais. A nota de uma tarefa da [área de trabalho](../guias/area-de-trabalho.md) é gravada pelas tools `work_start`, `work_save` e `work_close`.
+
+| Campo | Formato | Exemplo |
+| --- | --- | --- |
+| `branch` | texto de uma linha | `feat/rastreio-sqs` |
+| `ticket` | texto de uma linha; numa tarefa nova, vai também para `aliases` | `ATL-42` |
+
+Numa tarefa fechada, `valid_until` é o dia do fechamento e `expires_at` é o prazo dos arquivos de `files/` (30 dias depois), não da nota.
 
 ## Organização
 
@@ -58,7 +69,7 @@ Todas no formato ISO `AAAA-MM-DD` (hora opcional, que conta pelo dia).
 | `confirmed` | A última vez que alguém conferiu que a nota ainda vale |
 | `valid_from` | Passa a valer nesta data (inclusive). Recomendado em fatos |
 | `valid_until` | Deixa de valer nesta data (exclusive) |
-| `expires_at` | Vence nesta data. Útil em handoffs |
+| `expires_at` | Vence nesta data. Útil em handoffs. Numa tarefa fechada, é o prazo dos arquivos temporários dela |
 
 `valid_until` não pode vir antes de `valid_from`.
 
@@ -87,7 +98,7 @@ Uma propriedade única `relations:` com um mapa não é usada; cada relação é
 | Situação | |
 | --- | --- |
 | Frontmatter que não é YAML válido | Erro |
-| `type` desconhecido; `id` que não é ULID; data inválida ou fora de ordem; `scope`, `trust` ou `origin` fora do formato; relação que não é lista de wikilinks; `rule` com `origin` diferente de `human` e sem `approved_by: user` | Erro |
+| `type` desconhecido; `id` que não é ULID; data inválida ou fora de ordem; `scope`, `trust` ou `origin` fora do formato; relação que não é lista de wikilinks; `branch` ou `ticket` de uma tarefa que não é um texto de uma linha; `rule` com `origin` diferente de `human` e sem `approved_by: user` | Erro |
 | Faltando `scope`, `trust`, `origin`, `created` ou `updated` (ou `valid_from` num fato) | Aviso |
 | Nota sem `id` nem `type` | Aviso: é uma anotação solta, fora do esquema, mas continua na busca |
 | Arquivo em `raw/` sem `id` | Aceito como está |

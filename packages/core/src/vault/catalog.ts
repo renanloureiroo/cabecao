@@ -48,6 +48,7 @@ const EXPIRED_LABEL: Readonly<Record<NoteType, string>> = {
   fact: 'vencido',
   episode: 'vencido',
   handoff: 'vencido',
+  task: 'vencida',
 };
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

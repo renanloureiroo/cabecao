@@ -81,7 +81,7 @@ Não pode:
 - criar ou alterar regras (`memory/rules/`): uma regra só pode ser **proposta**, numa nota em `wiki/syntheses/`;
 - escrever em `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, no `log.md` e nos demais arquivos de controle, alterar fontes de `raw/` ou gravar `trust: high`. Numa sessão sua, essas ações acontecem com o seu pedido explícito, confirmado ([Quem é humano e quem é agente na CLI](./humano-e-agente.md)); aqui não há ninguém para confirmar, então ficam indisponíveis, nem com o token, a não ser que você passe `--allow-elevated`;
 - escrever no `index.md` ou fora do cérebro;
-- enviar ao remoto (`sync`), desfazer (`undo`), deixar recado para a próxima sessão (`handoff_save`) ou trazer conteúdo de fora (`ingest`);
+- enviar ao remoto (`sync`), desfazer (`undo`), deixar recado para a próxima sessão (`handoff_save`), abrir, gravar ou fechar uma tarefa da [área de trabalho](./area-de-trabalho.md) (`work_start`, `work_save`, `work_close`) ou trazer conteúdo de fora (`ingest`);
 - arquivar notas (`forget`), a não ser que você passe `--allow-forget`;
 - gravar fora da sessão da consolidação: toda escrita vai com o id dela, e por isso `undo --session` alcança tudo.
 

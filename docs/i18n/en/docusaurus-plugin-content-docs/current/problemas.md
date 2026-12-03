@@ -65,6 +65,31 @@ Nothing was lost. Run `cabecao sync` again when the network is back.
 
 Sync stops with `Sync: bloqueado. Possível segredo em ...` and gives the file, line, and rule. Remove the secret from the file or, if it is not one, mark the line with `cabecao:allow-secret`. See [Security](./seguranca.md#secret-scanner).
 
+## A task temporary file did not go to the remote
+
+`work_save` (or `cabecao sync`) left a file from `work/<project>/<task>/files/` out of the commit and said why: `too_large` (over 5 MiB), `secret` (possible secret), `instruction_file` (a name like `CLAUDE.md` or `AGENTS.md`), `binary` (archive, office document, PDF, executable, or database, which the secret scanner does not read in full), `invalid_name` (a control character in the name) or, only in `work_save`, `ignored` (a rule of yours in `.gitignore` or in the exclude file ignores the name). It stays only on this machine; the ones the guard refuses go into the Cabeção block in the brain's `.git/info/exclude`, so they disappear from `git status`. This is on purpose: the sync does not stop because of it.
+
+- **Too large:** split the file, compress it, or keep it outside the brain and note in the task where it is.
+- **Secret:** take the secret out of the file. The `cabecao:allow-secret` marker does not apply in that folder.
+- **Binary:** keep the content as text (a CSV instead of the spreadsheet, for example) or outside the brain, and note in the task where it is.
+- **Name:** rename the file.
+- **Ignored:** the rule is yours; change `.gitignore` (or your line in the exclude file) if the file should go.
+- **It really should go:** fix the file and save again with `work_save`. A file in the Cabeção block that passes the guard leaves the block and goes into the commit on its own. Do not edit the block by hand (the lines between `# cabecao: início ...` and `# cabecao: fim`): Cabeção maintains it, and `cabecao work prune` removes the lines of files that no longer exist.
+- **It disappeared after undoing the task close:** the `undo` of a `work_close` reverts only the commit, and the files outside git stay in the archive (`work/_archive/...`). They come back to the task on the next resume (`work_start`) or save (`work_save`).
+
+See [Work area](./guias/area-de-trabalho.md#temporary-files).
+
+## Hooks
+
+- **The agent was asked to save and it should not have been:** the checkpoint prompts when the project files changed or there were 20 actions since the last save, without knowing whether the work matters. In Claude Code and Codex, the change in the files only counts if the agent took at least one action since the baseline: a log or a build that changes on its own does not prompt. In Cursor and Gemini CLI, which do not count actions, any change in the files counts. The agent can end without saving, and the prompt does not repeat for the same state. To turn off only the checkpoint: `CABECAO_HOOK_CHECKPOINT=off` in the client's environment.
+- **The Codex hooks do not run:** Codex only runs hooks you trusted. Open `/hooks` in Codex and trust Cabeção's; it asks again at every change of the command (after updating Cabeção, for example).
+- **The hooks run twice in Claude Code:** the plugin and `install-hooks claude-code` together. Remove one: `cabecao install-hooks --remove claude-code`.
+- **A hook points to a Node that no longer exists** (`doctor` warns): run `cabecao install-hooks` again.
+- **`doctor` says the hooks run a CLI that does not accept the written command:** the global Cabeção install became older than the hooks (a version downgrade, for example). Update Cabeção or run `cabecao install-hooks` with the current version.
+- **`install-hooks` refused a client with `unsafe_hook_path`:** the path to the brain, to Node, or to Cabeção has a character that the client's shell cannot quote safely (`%` or `!` in cmd.exe, double quotes in PowerShell, a line break in any of them). Move the folder to a path without it and run again, or look at the line with `--print` and write the hook by hand.
+
+More in [Hooks](./guias/hooks.md#problems).
+
 ## Lock or interrupted operation
 
 - **Another sync running:** `cabecao sync` exits with 0 without doing anything. Wait for it to finish.

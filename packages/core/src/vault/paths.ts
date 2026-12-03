@@ -5,6 +5,7 @@ import { isSafeRelativePath, normalizeNfc, toPosixPath } from '../util/index.ts'
 import type { BrainConfig } from './config.ts';
 import { LOG_MD } from './config.ts';
 import { VaultError } from './errors.ts';
+import { isWorkFilesPath, WORK_DIR } from './schema.ts';
 
 /** Caminho relativo em formato canônico: `/` como separador, NFC, sem `./` nem barras repetidas. */
 export function normalizeRelPath(relPath: string): string {
@@ -245,8 +246,14 @@ export function assertNotePath(relPath: string): string {
   return path;
 }
 
-/** Verdadeiro se `relPath` (canônico) fica dentro de alguma das `noteDirs`. */
+/**
+ * Verdadeiro se `relPath` (canônico) fica dentro de alguma das `noteDirs` ou da área de trabalho (`work/`, pasta de
+ * notas implícita: ela não entra no `.cabecao.json`, para um Cabeção antigo continuar abrindo o cérebro). Os
+ * arquivos temporários das tarefas (`work/<p>/<t>/files/...`) nunca são notas, em nenhuma configuração.
+ */
 export function isInNoteDirs(relPath: string, config: Pick<BrainConfig, 'noteDirs'>): boolean {
+  if (isWorkFilesPath(relPath)) return false;
   const key = relPath.toLowerCase();
+  if (key.startsWith(`${WORK_DIR}/`)) return true;
   return config.noteDirs.some((dir) => dir === '.' || key.startsWith(`${dir.toLowerCase()}/`));
 }

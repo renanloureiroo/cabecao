@@ -35,21 +35,23 @@ cabecao/
 │   ├── episodes/
 │   ├── handoffs/
 │   └── _archive/
+├── work/                área de trabalho: o trabalho em andamento, por projeto e tarefa
 ├── dashboards/          painéis e mapas para o Obsidian
 └── .cabecao/            banco local desta máquina (fora do git)
 ```
 
 Empty folders are kept in git with a `.gitkeep`.
 
-## The three note folders
+## The note folders
 
 | Folder | What it holds | Who writes |
 | --- | --- | --- |
 | `raw/` | Sources as they arrived: meeting minutes, articles, PDFs, images. They do not follow the schema and do not change after they are created. | You. An agent creates new files there; changing existing ones only with your explicit request. |
 | `wiki/` | What is true about the world: concepts, people, projects, decisions, source summaries, syntheses. | You and the agents. |
 | `memory/` | What an agent needs to work your way: rules, preferences, gotchas, procedures, facts, episodes, handoffs. | You and the agents; rules, an agent only saves with your explicit request. |
+| `work/` | Work in progress: one folder per project and task, with the task note and the temporary files. See below. | The agents, through the `work_start`, `work_save`, and `work_close` tools. |
 
-These are the default note folders (`noteDirs` in [`.cabecao.json`](../referencia/configuracao.md)). An adopted vault can have others. Outside them, nothing is indexed and nothing can be written by an agent.
+`raw/`, `wiki/`, and `memory/` are the default note folders (`noteDirs` in [`.cabecao.json`](../referencia/configuracao.md)). An adopted vault can have others. Outside them, nothing is indexed and nothing can be written by an agent. `work/` is always indexed, even though it is not in `noteDirs`: it stays out of `.cabecao.json` on purpose, so an older Cabeção, on another machine, can still open the brain.
 
 Each note type has its own folder: `decision` goes to `wiki/decisions/`, `gotcha` to `memory/gotchas/`, and so on. Episodes also get the year and month: `memory/episodes/2026/11/`. The full list is in [Note types and frontmatter](./notas.md).
 
@@ -71,9 +73,24 @@ A log after an agent session:
 - 2026-11-13 · add handoff: Revisão do PR de pagamentos
 ```
 
+## `work/`: the work area
+
+```text
+work/
+├── atlas/                              um projeto (o escopo project:atlas)
+│   └── migrar-o-rastreio-para-o-sqs/   uma tarefa
+│       ├── migrar-o-rastreio-para-o-sqs.md   a nota da tarefa (type: task)
+│       └── files/                      arquivos temporários (texto e mídia vão para o git)
+├── _global/                            tarefas do escopo global
+└── _archive/                           tarefas fechadas, com a mesma estrutura
+    └── atlas/...
+```
+
+The task note is indexed and shows up in search and in `recall` while the task is open. What is in `files/` is not a note: it is not indexed or validated, and it goes to git with a size limit and the secret scanner. A closed task moves to `work/_archive/`, leaves search and `recall`, and its files leave the tree 30 days later (they stay in the git history). The full cycle is in [Work area](../guias/area-de-trabalho.md).
+
 ## What stays out of git
 
-The `.cabecao/` folder belongs to this machine: the local database (`cabecao.db`, with the search index, the graph and the facts), the locks and the sync state. It is rebuilt from the notes when it is missing, never goes to the remote, and sync ignores it even if your `.gitignore` does not list it. See [Files and directories](../referencia/arquivos.md).
+The `.cabecao/` folder belongs to this machine: the local database (`cabecao.db`, with the search index, the graph and the facts), the locks, the sync state and the session state of the [hooks](../guias/hooks.md) (`.cabecao/sessions/`). It is rebuilt from the notes when it is missing, never goes to the remote, and sync ignores it even if your `.gitignore` does not list it. See [Files and directories](../referencia/arquivos.md).
 
 ## `memory/_archive/`
 

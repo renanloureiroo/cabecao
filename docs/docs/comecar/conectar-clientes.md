@@ -6,15 +6,16 @@ sidebar_position: 3
 
 O `init` já registra o servidor MCP em todo cliente de IA que encontrar nesta máquina. Use `cabecao install-client` quando instalar um cliente depois, quando quiser ver a configuração antes de gravar, ou para tirar o registro.
 
-Há três jeitos de um agente usar o seu cérebro, e eles se combinam:
+Há três jeitos de um agente usar o seu cérebro, e eles se combinam. Os hooks se somam a eles:
 
 | Jeito | Para quem | Como |
 | --- | --- | --- |
 | **Servidor MCP** | Qualquer cliente MCP, inclusive os sem terminal (Claude Desktop) | `cabecao install-client` (esta página) |
 | **Skills** | Agentes com shell que leem skills: Claude Code, Codex, Cursor, VS Code, Antigravity, Gemini CLI | `cabecao install-skills` ([Usar o Cabeção com skills](../guias/skills.md)) |
-| **Plugin** | Só o Claude Code: servidor embutido, briefing no início, sync no fim e as skills | `/plugin install cabecao@cabecao` ([Plugin do Claude Code](../guias/claude-code.md)) |
+| **Plugin** | Só o Claude Code: servidor embutido, os hooks (briefing no início, busca a cada pedido, ponto de controle antes de parar, sync no fim) e as skills | `/plugin install cabecao@cabecao` ([Plugin do Claude Code](../guias/claude-code.md)) |
+| **Hooks** | Codex, Cursor, Gemini CLI e o Claude Code sem o plugin: o briefing, a busca a cada pedido e o ponto de controle, onde o cliente tem o evento | `cabecao install-hooks` ([Hooks](../guias/hooks.md)) |
 
-As skills não precisam do servidor: o agente roda `cabecao` no shell, sob as mesmas regras. Com o servidor também registrado, as skills mandam o agente preferir as tools.
+As skills não precisam do servidor: o agente roda `cabecao` no shell, sob as mesmas regras. Com o servidor também registrado, as skills mandam o agente preferir as tools. Os hooks cobram o agente (consultar no começo, gravar antes de parar); quem grava continua sendo ele, pelas tools ou pela CLI.
 
 ## Clientes aceitos
 
@@ -58,7 +59,7 @@ Quem já tinha registrado o `gemini` não perde nada: o registro fica onde estav
 ## Conectar ao Claude Code
 
 :::tip[Plugin ou registro direto: um ou outro]
-No Claude Code, o [plugin do Cabeção](../guias/claude-code.md) faz mais do que o registro abaixo: traz o servidor embutido, põe o briefing do cérebro no início de cada sessão e sincroniza no fim. Use um ou outro, não os dois: as tools apareceriam em dobro. O `init` registra o servidor direto mesmo com o plugin instalado, e então avisa; o `cabecao doctor` também avisa e diz como tirar o registro direto (`cabecao install-client --remove claude-code`).
+No Claude Code, o [plugin do Cabeção](../guias/claude-code.md) faz mais do que o registro abaixo: traz o servidor embutido, põe o briefing do cérebro no início de cada sessão, busca no cérebro a cada pedido, pede ao agente para gravar antes de parar e sincroniza no fim. Use um ou outro, não os dois: as tools apareceriam em dobro. O `init` registra o servidor direto mesmo com o plugin instalado, e então avisa; o `cabecao doctor` também avisa e diz como tirar o registro direto (`cabecao install-client --remove claude-code`).
 :::
 
 ```bash
@@ -123,5 +124,15 @@ ok     Clientes MCP             2 clientes registrados
 ```
 
 Ele também acusa, como falha, um registro que aponta para um Node (ou um arquivo do Cabeção) que não existe mais, por exemplo depois de remover uma versão do Node com o nvm, o fnm ou o Volta: rode `cabecao install-client --all` de novo. E avisa quando o plugin do Claude Code e o registro direto estão ativos juntos.
+
+## Hooks nos outros clientes
+
+O registro do servidor dá as tools ao agente; os hooks fazem o cliente rodar o Cabeção sozinho em momentos da sessão. No Codex, no Cursor e no Gemini CLI (e no Claude Code sem o plugin):
+
+```bash
+cabecao install-hooks
+```
+
+Cada cliente cobre uma parte (o Cursor, por exemplo, não tem a busca a cada pedido), e o Codex só roda os hooks depois que você os confia com `/hooks`. O que cada um cobre, o que os hooks leem e como tirar estão em [Hooks](../guias/hooks.md).
 
 Todas as opções estão na [referência da CLI](../referencia/cli.md#cabecao-install-client).

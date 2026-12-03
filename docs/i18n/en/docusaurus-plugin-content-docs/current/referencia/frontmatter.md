@@ -11,7 +11,7 @@ The frontmatter is the YAML block between `---` at the top of the note. Cabeçã
 | Field | Format | Notes |
 | --- | --- | --- |
 | `id` | ULID: 26 uppercase characters | Filled in by Cabeção on a write. It does not change if the note is renamed. Optional in a note written by hand |
-| `type` | one of the 12 types | `source`, `concept`, `entity`, `decision`, `synthesis`, `rule`, `preference`, `gotcha`, `procedure`, `fact`, `episode`, `handoff` |
+| `type` | one of the 13 types | `source`, `concept`, `entity`, `decision`, `synthesis`, `rule`, `preference`, `gotcha`, `procedure`, `fact`, `episode`, `handoff`, `task` |
 | `title` | text | Required, except in `fact` |
 | `aliases` | list of text | Other names for the note, as in Obsidian. They are also used to find unlinked mentions |
 
@@ -24,6 +24,17 @@ Only in `type: fact`, and required there.
 | `subject` | wikilink | `"[[Projeto Atlas]]"` |
 | `predicate` | lowercase identifier, with `_` | `led_by`, `uses_queue` |
 | `object` | wikilink or simple value (text, number, boolean) | `"[[Bruno Tavares]]"` |
+
+## Tasks
+
+Only in `type: task`, and optional. The note of a [work area](../guias/area-de-trabalho.md) task is written by the `work_start`, `work_save`, and `work_close` tools.
+
+| Field | Format | Example |
+| --- | --- | --- |
+| `branch` | one-line text | `feat/rastreio-sqs` |
+| `ticket` | one-line text; in a new task, it also goes into `aliases` | `ATL-42` |
+
+In a closed task, `valid_until` is the closing day and `expires_at` is the deadline for the files in `files/` (30 days later), not for the note.
 
 ## Organization
 
@@ -58,7 +69,7 @@ All in ISO format `AAAA-MM-DD` (time is optional and counts by the day).
 | `confirmed` | The last time someone checked that the note still holds |
 | `valid_from` | Becomes valid on this date (inclusive). Recommended for facts |
 | `valid_until` | Stops being valid on this date (exclusive) |
-| `expires_at` | Expires on this date. Useful for handoffs |
+| `expires_at` | Expires on this date. Useful for handoffs. In a closed task, it is the deadline for its temporary files |
 
 `valid_until` cannot come before `valid_from`.
 
@@ -87,7 +98,7 @@ A single `relations:` property with a map is not used; each relation is its own 
 | Situation | |
 | --- | --- |
 | Frontmatter that is not valid YAML | Error |
-| Unknown `type`; `id` that is not a ULID; invalid or out-of-order date; `scope`, `trust`, or `origin` in the wrong format; relation that is not a list of wikilinks; `rule` with an `origin` other than `human` and without `approved_by: user` | Error |
+| Unknown `type`; `id` that is not a ULID; invalid or out-of-order date; `scope`, `trust`, or `origin` in the wrong format; relation that is not a list of wikilinks; a task `branch` or `ticket` that is not one-line text; `rule` with an `origin` other than `human` and without `approved_by: user` | Error |
 | Missing `scope`, `trust`, `origin`, `created`, or `updated` (or `valid_from` in a fact) | Warning |
 | Note with neither `id` nor `type` | Warning: it is a loose note, outside the schema, but it stays in search |
 | File in `raw/` without `id` | Accepted as is |

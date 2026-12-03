@@ -10,6 +10,9 @@ import { embeddingsCacheDir, fakeEmbedderOn } from './embeddings.ts';
 import { CLIENTS, type Location } from './install-client/clients.ts';
 import { claudePlugin, pluginActive } from './install-client/plugin.ts';
 import { detectClients } from './install-client/register.ts';
+import { readHookState } from './install-hooks/edit.ts';
+import type { HookInstallClientId } from './install-hooks/targets.ts';
+import { HOOK_TARGETS, isHookInstallClient } from './install-hooks/targets.ts';
 import { channel } from './install-method.ts';
 import { readScheduleState } from './schedule/system.ts';
 import { readRegistry } from './skills/install.ts';
@@ -18,7 +21,7 @@ import { isSkillClient } from './skills/targets.ts';
 import { fill, words } from './text.ts';
 import type { CliIo } from './types.ts';
 
-export type OptionalId = 'skills' | 'schedule' | 'embeddings' | 'obsidian';
+export type OptionalId = 'skills' | 'hooks' | 'schedule' | 'embeddings' | 'obsidian';
 
 export interface OptionalStep {
   id: OptionalId;
@@ -32,6 +35,8 @@ export interface OptionalStep {
 export interface OptionalFacts {
   /** Agentes detectados que leem skills e ainda não as têm do Cabeção. */
   skillClients: SkillClientId[];
+  /** Clientes detectados com hooks equivalentes aos do plugin e ainda sem os do Cabeção (`install-hooks`). */
+  hookClients: HookInstallClientId[];
   /** O cérebro tem remoto (sem remoto, não há o que sincronizar). */
   hasRemote: boolean;
   scheduleOn: boolean;
@@ -59,6 +64,13 @@ export function optionalSteps(facts: OptionalFacts, max = 3): OptionalStep[] {
       id: 'skills',
       command: 'cabecao install-skills',
       why: `skills que ensinam ${listText(facts.skillClients.map((id) => CLIENTS[id].label))} a usar o cérebro`,
+    });
+  }
+  if (facts.hookClients.length > 0) {
+    steps.push({
+      id: 'hooks',
+      command: 'cabecao install-hooks',
+      why: `hooks que trazem o briefing e pedem para gravar o trabalho ${listText(facts.hookClients.map((id) => `no ${CLIENTS[id].label}`))}`,
     });
   }
   if (facts.hasRemote && !facts.scheduleOn) {
@@ -115,6 +127,7 @@ export async function gatherOptional(
   const location: Location = { platform: io.platform, env: io.env, home: homeDir(io) };
   const facts: OptionalFacts = {
     skillClients: [],
+    hookClients: [],
     hasRemote: extra.hasRemote,
     scheduleOn: false,
     pluginActive: false,
@@ -132,6 +145,17 @@ export async function gatherOptional(
     facts.skillClients = detected.filter((id) => !covered.has(id) && !(id === 'claude-code' && facts.pluginActive));
   } catch {
     facts.skillClients = [];
+  }
+  try {
+    const detected = (await detectClients(io, location)).filter(isHookInstallClient);
+    for (const id of detected) {
+      // com o plugin, o Claude Code já tem os hooks
+      if (id === 'claude-code' && facts.pluginActive) continue;
+      const target = HOOK_TARGETS[id];
+      if ((await readHookState(target, target.file(location), [])).events.length === 0) facts.hookClients.push(id);
+    }
+  } catch {
+    facts.hookClients = [];
   }
   try {
     facts.scheduleOn = (await readScheduleState(io)) !== null;

@@ -26,7 +26,7 @@ What the command does:
 | File | What it gets |
 | --- | --- |
 | `.obsidian/app.json` | Wikilinks (`useMarkdownLinks: false`) with the shortest path, links updated on rename, attachments in `raw/assets`, and `memory/_archive/` out of search and graph |
-| `.obsidian/graph.json` | One color group per note type and its folder (rules, facts, decisions, concepts, entities, sources, syntheses, practical memories, episodes and handoffs, raw sources, archive) and, in a new file, `dashboards/` out of the graph |
+| `.obsidian/graph.json` | One color group per note type and its folder (rules, facts, decisions, concepts, entities, sources, syntheses, practical memories, episodes and handoffs, work area tasks in progress, raw sources, archive) and, in a new file, `dashboards/` out of the graph |
 | `.obsidian/types.json` | Dates as dates (`created`, `updated`, `confirmed`, `valid_from`, `valid_until`, `expires_at`, `published`), relations and `sources` as lists, and Cabeção's text fields as text |
 | `dashboards/*.base` | Five dashboards (see below) |
 | `dashboards/cabecao-web-clipper.json` | The Web Clipper template, for you to import into the extension |
@@ -125,7 +125,7 @@ The `.obsidian/` and `dashboards/` folders go to the remote on the next `cabecao
 
 ## The graph
 
-Open it with `Ctrl/Cmd + G`. Colors follow the note type and, for notes without a `type` (an adopted vault), the folder. The archive (`memory/_archive/`) is dark gray and out of the graph.
+Open it with `Ctrl/Cmd + G`. Colors follow the note type and, for notes without a `type` (an adopted vault), the folder. The archive (`memory/_archive/`) is dark gray and out of the graph. Closed tasks (`work/_archive/`) get the archive color.
 
 Frontmatter relations (`uses: ["[[SQS]]"]`) become graph edges and backlinks, like any link. Obsidian's graph does not show the **type** of an edge; to see the types, use the note's properties panel, the maps below, or ask the agent (the `graph` tool). To see the context of a note, open its **local graph** (`⋯` menu → **Open local graph**) with depth 2.
 
