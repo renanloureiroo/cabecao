@@ -26,6 +26,16 @@ import { HUMAN } from './helpers.ts';
 
 const FAKE_NODE = '/opt/node-de-teste/bin/node';
 
+/** Um caminho com `~` como a CLI o mostra nesta plataforma (`~\.codex\hooks.json` no Windows). */
+const shown = (path: string): string => (process.platform === 'win32' ? path.replaceAll('/', '\\') : path);
+
+/** A forma de shell em que o cliente recebe a linha de comando nesta plataforma (o Claude Code não usa shell). */
+function styleOf(id: 'codex' | 'cursor' | 'gemini'): 'posix' | 'cmd' | 'powershell' {
+  const style = HOOK_TARGETS[id].shell(process.platform);
+  if (style === 'exec') throw new Error(`${id} não usa linha de shell`);
+  return style;
+}
+
 interface Box {
   root: string;
   home: string;
@@ -132,8 +142,8 @@ describe('install-hooks --print', () => {
     for (const id of ['claude-code', 'codex', 'cursor', 'gemini'] as const) {
       expect(result.stdout).toContain(fileOf(id).replace(box.home, '~'));
       expect(existsSync(fileOf(id))).toBe(false);
-      // no Claude Code, a forma sem shell: os argumentos vão numa lista
-      expect(result.stdout).toMatch(new RegExp(`--client"?,?\\s*"?${id}`));
+      // no Claude Code, a lista de argumentos; nos outros, a linha de shell (com aspas simples no PowerShell)
+      expect(result.stdout).toMatch(new RegExp(`--client['"]?,?\\s*['"]?${id}`));
     }
     expect(result.stdout).toContain('confie nos hooks com /hooks');
     expect(result.stdout).toContain('não cobre: busca a cada pedido');
@@ -146,7 +156,7 @@ describe('install-hooks: instalar', () => {
     await mkdir(join(box.home, '.codex'), { recursive: true });
     const result = await box.cabecao([]);
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toContain('Codex: hooks instalados em ~/.codex/hooks.json');
+    expect(result.stdout).toContain(`Codex: hooks instalados em ${shown('~/.codex/hooks.json')}`);
     expect(result.stdout).toContain('não cobre: compactação');
     expect(result.stdout).toContain('falta você: No Codex, revise e confie nos hooks com /hooks');
     const doc = await readJson(fileOf('codex'));
@@ -156,11 +166,15 @@ describe('install-hooks: instalar', () => {
     const [start] = doc.hooks.SessionStart[0].hooks;
     expect(start).toEqual({
       type: 'command',
-      command: shellCommand([FAKE_NODE, box.bin, 'hook', 'start', '--client', 'codex', '--brain', box.brain], 'posix'),
+      command: shellCommand(
+        [FAKE_NODE, box.bin, 'hook', 'start', '--client', 'codex', '--brain', box.brain],
+        styleOf('codex'),
+      ),
       timeout: 15,
     });
-    // o caminho do cérebro tem espaço e acento: vai entre aspas simples para o shell
-    expect(start.command).toContain(`'${box.brain}'`);
+    // o caminho do cérebro tem espaço e acento: vai entre aspas (simples no sh, duplas no cmd.exe)
+    const quote = styleOf('codex') === 'cmd' ? '"' : "'";
+    expect(start.command).toContain(`${quote}${box.brain}${quote}`);
     expect(doc.hooks.PostToolUse[0].hooks[0].async).toBe(true);
     expect(doc.hooks.Stop[0].hooks[0].async).toBeUndefined();
     expect(doc.hooks.SessionEnd[0].hooks[0].timeout).toBe(3);
@@ -183,7 +197,7 @@ describe('install-hooks: instalar', () => {
     await put(path, original);
     const result = await box.cabecao(['claude-code']);
     expect(result.code, result.stderr).toBe(0);
-    expect(result.stdout).toContain('Claude Code: hooks instalados em ~/.claude/settings.json');
+    expect(result.stdout).toContain(`Claude Code: hooks instalados em ${shown('~/.claude/settings.json')}`);
     expect(await readFile(`${path}.bak`, 'utf8')).toBe(original);
     const doc = await readJson(path);
     expect(doc.permissions).toEqual({ allow: ['Bash(ls:*)'] });
@@ -257,7 +271,10 @@ describe('install-hooks: instalar', () => {
     expect(doc.version).toBe(1);
     expect(Object.keys(doc.hooks).sort()).toEqual(['sessionEnd', 'sessionStart', 'stop']);
     expect(doc.hooks.stop[0]).toEqual({
-      command: shellCommand([FAKE_NODE, box.bin, 'hook', 'stop', '--client', 'cursor', '--brain', box.brain], 'posix'),
+      command: shellCommand(
+        [FAKE_NODE, box.bin, 'hook', 'stop', '--client', 'cursor', '--brain', box.brain],
+        styleOf('cursor'),
+      ),
       timeout: 10,
     });
 
@@ -345,7 +362,7 @@ describe('install-hooks --remove', () => {
     expect((await box.cabecao(['cursor'])).code).toBe(0);
     const env = box.env;
     const dry = await run(['uninstall', '--dry-run'], { env, cwd: box.root, homedir: box.home, ...HUMAN });
-    expect(dry.stdout).toContain('hooks do Cabeção no Cursor: ~/.cursor/hooks.json');
+    expect(dry.stdout).toContain(`hooks do Cabeção no Cursor: ${shown('~/.cursor/hooks.json')}`);
     const done = await run(['uninstall'], {
       env,
       cwd: box.root,
