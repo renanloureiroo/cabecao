@@ -83,6 +83,14 @@ export interface SyncConflict {
 }
 
 /** Onde o scanner achou um possível segredo. O segredo em si nunca aparece aqui. */
+/** Um arquivo temporário de tarefa que o sync deixou fora do git. */
+export interface SyncExcluded {
+  readonly path: string;
+  readonly reason: 'too_large' | 'secret';
+  /** Tamanho ou regra e linha do achado; o segredo nunca aparece. */
+  readonly detail: string;
+}
+
 export interface SecretLocation {
   readonly path: string;
   readonly line: number;
@@ -161,6 +169,11 @@ export interface SyncResult {
   changedPaths: string[];
   /** Presente quando o scanner bloqueou o sync. */
   secrets?: SecretLocation[];
+  /**
+   * Arquivos temporários de tarefa (`work/<p>/<t>/files/...`) não rastreados que ficaram fora do commit (grandes demais
+   * ou com possível segredo): foram para o `.git/info/exclude` desta máquina. Não bloqueiam o sync.
+   */
+  excluded?: SyncExcluded[];
   /** Ciclos fetch → integra → envia; passa de 1 quando o envio foi recusado ou um arquivo mudou no meio. */
   attempts: number;
   ms: number;

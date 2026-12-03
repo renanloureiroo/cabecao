@@ -7,12 +7,13 @@ import { connection } from '../db/open.ts';
 import { parseCommitTrailers, runGit } from '../git/index.ts';
 import type { ConflictCopy } from '../sync/index.ts';
 import { listConflicts } from '../sync/index.ts';
-import { isApprovedByUser, LOG_MD, validateNote } from '../vault/index.ts';
+import { isApprovedByUser, LOG_MD, taskLocationOf, validateNote } from '../vault/index.ts';
 import type { BrainContext } from './context.ts';
 import { today, withFreshIndex } from './context.ts';
 import type { DataEnvelope } from './envelope.ts';
 import { DATA_NOTICE } from './envelope.ts';
 import { scopesFor } from './read.ts';
+import { STALE_TASK_AFTER_DAYS } from './work.ts';
 import { invalid } from './write.ts';
 
 /** As regras, na ordem do relatório. */
@@ -23,6 +24,7 @@ export const LINT_RULES = [
   'broken_link',
   'expired_note',
   'unconfirmed_memory',
+  'stale_task',
   'unlinked_mention',
   'orphan_note',
   'agent_approved',
@@ -266,6 +268,25 @@ export async function lint(ctx: BrainContext, input: LintInput = {}): Promise<Li
       }
     }
 
+    if (rules.has('stale_task')) {
+      for (const note of notes) {
+        if (note.type !== 'task' || note.archived || note.conflictOf !== null) continue;
+        const location = taskLocationOf(note.path);
+        if (location === null || location.archived) continue;
+        const last = note.updated ?? note.created;
+        if (last === null || daysBetween(last, day) <= STALE_TASK_AFTER_DAYS) continue;
+        out.push({
+          rule: 'stale_task',
+          severity: 'warning',
+          path: note.path,
+          line: null,
+          message: `tarefa aberta sem atualização há ${daysBetween(last, day)} dias (desde ${last.slice(0, 10)})`,
+          fix: 'Se o trabalho acabou ou foi abandonado, feche com work_close (e grave com remember o que for durável); se continua, grave o andamento com work_save.',
+          related: [],
+        });
+      }
+    }
+
     if (rules.has('unlinked_mention')) {
       const rows = db
         .prepare(
@@ -299,7 +320,7 @@ export async function lint(ctx: BrainContext, input: LintInput = {}): Promise<Li
         .prepare(
           `select n.id from notes n
            where n.managed = 1 and n.archived = 0 and n.conflict_of is null and n.path not like 'raw/%'
-             and coalesce(n.type, '') not in ('handoff', 'episode', 'rule')
+             and coalesce(n.type, '') not in ('handoff', 'episode', 'rule', 'task')
              and not exists (select 1 from edges e where e.src_note = n.id and e.origin <> 'mention' and e.dst_note is not null)
              and not exists (select 1 from edges e where e.dst_note = n.id and e.origin <> 'mention' and e.src_note <> n.id)
            order by n.path`,

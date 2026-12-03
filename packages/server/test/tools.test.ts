@@ -434,6 +434,7 @@ describe('sync em processo separado (SyncRunner da CLI)', () => {
     conflicts: [],
     changed_paths: ['wiki/entities/SQS.md'],
     secrets: [],
+    excluded: [],
     attempts: 1,
     ms: 12,
     branch: 'main',

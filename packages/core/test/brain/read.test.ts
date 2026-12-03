@@ -104,6 +104,10 @@ describe('leituras', { timeout: TEST_TIMEOUT_MS }, () => {
   it('recall respeita o orçamento na ordem de prioridade: nada entra no lugar de algo mais prioritário', async () => {
     const dir = await createBrainRepo();
     const brain = await openTest(dir);
+    // uma tarefa aberta, para a seção `work` (a segunda da prioridade) não ficar vazia
+    const { session_handle } = await brain.recall({ task: 'x' });
+    await brain.workStart({ session_handle, scope: 'project:atlas', title: 'Migrar o rastreio', goal: 'Ler em lote.' });
+    await brain.workSave({ session_handle, state: 'Metade migrada.', next: ['Migrar a auditoria'] });
     const full = await brain.recall({ task: 'fila SQS Atlas', budget_tokens: 100_000 });
     const sizes = RECALL_PRIORITY.map((section) =>
       section === 'handoff' ? (full.handoff === null ? 0 : 1) : full[section].length,

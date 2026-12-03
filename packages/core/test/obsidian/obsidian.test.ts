@@ -47,7 +47,7 @@ describe('configuração do .obsidian', () => {
   });
 
   it('graph.json: um grupo por tipo e pasta, cor inteira 0xRRGGBB, arquivo morto antes de todos', () => {
-    expect(settings.colorGroups[0]?.query).toBe('path:memory/_archive');
+    expect(settings.colorGroups[0]?.query).toBe('path:memory/_archive OR path:work/_archive');
     expect(settings.colorGroups.map((group) => group.query)).toContain('[type:decision] OR path:wiki/decisions');
     expect(rgbInt('#E5484D')).toBe(15026253); // o valor que o spike 15 viu no aplicativo
     for (const group of settings.colorGroups) {
@@ -67,6 +67,8 @@ describe('configuração do .obsidian', () => {
       expect(graphQuery(byType)).toContain(`[type:${type}]`);
     }
     expect(groupOf({ path: 'memory/_archive/x.md', type: 'decision' }).key).toBe('archive');
+    expect(groupOf({ path: 'work/atlas/migrar/migrar.md', type: 'task' }).key).toBe('task');
+    expect(groupOf({ path: 'work/_archive/atlas/migrar/migrar.md', type: 'task' }).key).toBe('archive');
     expect(groupOf({ path: 'raw/articles/x.md', type: null }).key).toBe('raw');
     expect(groupOf({ path: 'Projetos/x.md', type: null })).toBe(OTHER_GROUP);
     expect(new Set(COLOR_GROUPS.map((group) => group.color)).size).toBe(COLOR_GROUPS.length);

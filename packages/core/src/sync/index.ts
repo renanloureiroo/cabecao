@@ -9,6 +9,7 @@ export type {
   SyncBlockReason,
   SyncChange,
   SyncConflict,
+  SyncExcluded,
   SyncIndexHook,
   SyncIndexResult,
   SyncIntegration,

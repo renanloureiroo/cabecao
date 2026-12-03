@@ -4,7 +4,7 @@
 // aplicativo). Por isso o arquivo morto vem antes (uma nota arquivada mantém o `type`) e cada grupo casa pelo tipo
 // OU pela pasta: a pasta cobre as notas sem `type` de um vault adotado.
 import type { NoteType } from '../vault/index.ts';
-import { ARCHIVE_DIR, NOTE_TYPE_DIRS, RAW_DIR } from '../vault/index.ts';
+import { ARCHIVE_DIR, NOTE_TYPE_DIRS, RAW_DIR, WORK_ARCHIVE_DIR } from '../vault/index.ts';
 
 /** Um grupo de cor: rótulo (em português, para o mapa), os tipos que ele junta, as pastas e a cor `#RRGGBB`. */
 export interface ColorGroup {
@@ -17,7 +17,7 @@ export interface ColorGroup {
 
 /** Grupos na ordem em que entram no `graph.json` (o primeiro que casa vale). */
 export const COLOR_GROUPS: readonly ColorGroup[] = [
-  { key: 'archive', label: 'Arquivadas', types: [], dirs: [ARCHIVE_DIR], color: '#5B5B66' },
+  { key: 'archive', label: 'Arquivadas', types: [], dirs: [ARCHIVE_DIR, WORK_ARCHIVE_DIR], color: '#5B5B66' },
   { key: 'rule', label: 'Regras', types: ['rule'], dirs: [NOTE_TYPE_DIRS.rule], color: '#E5484D' },
   { key: 'fact', label: 'Fatos', types: ['fact'], dirs: [NOTE_TYPE_DIRS.fact], color: '#30A46C' },
   { key: 'decision', label: 'Decisões', types: ['decision'], dirs: [NOTE_TYPE_DIRS.decision], color: '#F5A524' },
@@ -39,6 +39,7 @@ export const COLOR_GROUPS: readonly ColorGroup[] = [
     dirs: [NOTE_TYPE_DIRS.episode, NOTE_TYPE_DIRS.handoff],
     color: '#A18072',
   },
+  { key: 'task', label: 'Tarefas em andamento', types: ['task'], dirs: [NOTE_TYPE_DIRS.task], color: '#0090FF' },
   { key: 'raw', label: 'Fontes brutas', types: [], dirs: [RAW_DIR], color: '#8B8D98' },
 ];
 

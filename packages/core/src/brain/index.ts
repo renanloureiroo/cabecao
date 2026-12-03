@@ -51,6 +51,16 @@ export type { IngestInput, IngestOptions, IngestOutput, IngestPlanNote } from '.
 export { INGEST_DIR, INGEST_MAX_BYTES, INGEST_MAX_CHARS } from './ingest.ts';
 export type { LintFinding, LintInput, LintOutput, LintRule, LintSeverity } from './lint.ts';
 export { CONFIRMABLE_TYPES, DEFAULT_LINT_LIMIT, LINT_RULES, MAX_LINT_LIMIT, UNCONFIRMED_AFTER_DAYS } from './lint.ts';
+export type { ActiveTask, SaveMark } from './local-state.ts';
+export {
+  activeTaskOf,
+  clearActiveTask,
+  lastSaveOf,
+  MAX_REMEMBERED_SESSIONS,
+  markSaved,
+  setActiveTask,
+  WORK_SESSIONS_FILE,
+} from './local-state.ts';
 export type { MapGraphEdge, MapGraphInput, MapGraphNote, MapGraphOutput } from './map.ts';
 export { DEFAULT_MAP_LIMIT, MAX_MAP_LIMIT } from './map.ts';
 export type { PrivateNote } from './private-notes.ts';
@@ -95,5 +105,42 @@ export type {
   UndoOutput,
 } from './undo.ts';
 export { MIN_HUMAN_ID_PREFIX } from './undo.ts';
+export type {
+  TaskSectionKey,
+  WorkCloseInput,
+  WorkCloseOutput,
+  WorkFileInput,
+  WorkFileOutput,
+  WorkFileSkipped,
+  WorkFileSkipReason,
+  WorkListInput,
+  WorkListOutput,
+  WorkPruneInput,
+  WorkPruneOutput,
+  WorkSaveInput,
+  WorkSaveOutput,
+  WorkStartInput,
+  WorkStartOutput,
+  WorkTaskRef,
+  WorkTaskSummary,
+} from './work.ts';
+export {
+  DEFAULT_WORK_LIST_LIMIT,
+  MAX_WORK_LIST_LIMIT,
+  STALE_TASK_AFTER_DAYS,
+  TASK_SECTIONS,
+  taskBriefing,
+  WORK_FILES_TTL_DAYS,
+  WORK_ITEM_MAX_CHARS,
+  WORK_JOURNAL_MAX_LINES,
+  WORK_LIST_MAX_ITEMS,
+  WORK_NAME_MAX_CHARS,
+  WORK_RECALL_LIMIT,
+  WORK_RECALL_RECENT_DAYS,
+  WORK_SAVE_MAX_FILES,
+  WORK_SLUG_MAX_CHARS,
+  WORK_TEXT_MAX_CHARS,
+  workProjectOf,
+} from './work.ts';
 export type { PatchPageInput, RelationsInput, RememberInput, WriteMode, WriteOutput, WritePageInput } from './write.ts';
 export { WRITE_MODES } from './write.ts';

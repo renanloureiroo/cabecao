@@ -808,6 +808,29 @@ export interface PreparedBatch {
   readonly steps: readonly Prepared[];
   /** Primeira linha do corpo do commit (`consolidate: semana 46`); sem ela, a primeira linha é a do primeiro passo. */
   readonly header?: string;
+  /** Arquivos que não são notas e entram no mesmo commit (os temporários de uma tarefa, em `work/`). */
+  readonly files?: PreparedFiles;
+}
+
+/**
+ * Arquivos soltos de uma operação (os de `work/<projeto>/<tarefa>/files/`): não são notas, não passam pelo esquema e
+ * já chegam aqui conferidos por quem prepara (tamanho, segredo, nome), porque o que não passa fica fora do commit sem
+ * derrubar a operação. Entram no commit da operação, e o `undo` dela os desfaz junto com a nota.
+ */
+export interface PreparedFiles {
+  /** Caminhos que o commit leva: criados, alterados, apagados ou movidos (os dois lados), relativos e com `/`. */
+  readonly paths: readonly string[];
+  /** Linhas do corpo do commit, depois das linhas das notas (`add: work/atlas/x/files/a.csv`). */
+  readonly lines: readonly string[];
+  /**
+   * Primeira linha do commit (e linha do diário) quando só arquivos mudaram e nenhuma nota: é ela que dá a ação da
+   * operação (`update task: título`), que o `undo` usa para reconhecê-la.
+   */
+  readonly summary: CommitChange;
+  /** Grava ou apaga no disco o que ainda falta; roda antes dos passos, já sob a trava. */
+  apply?(): Promise<void>;
+  /** Desfaz o que `apply` e os passos fizeram fora das notas, quando a operação falha. Nunca lança. */
+  rollback?(): Promise<void>;
 }
 
 /** Resultado de uma escrita de vários passos. */
@@ -1037,7 +1060,16 @@ export async function executeBatchLocked(
   const snapshot = await takeSnapshot(ctx, [...targets, indexMd, LOG_MD]);
   const results: WriteResult[] = [];
   const warnings: IssueOutput[] = [];
+  const files = batch.files;
+  const undoFiles = async (): Promise<void> => {
+    if (files === undefined) return;
+    await files.rollback?.().catch(() => undefined);
+    for (const path of files.paths) {
+      await git(ctx, ['--literal-pathspecs', 'reset', '--quiet', '--', path]).catch(() => undefined);
+    }
+  };
   try {
+    await files?.apply?.();
     for (const step of batch.steps) {
       const result = await step.apply(results);
       results.push(result);
@@ -1048,14 +1080,24 @@ export async function executeBatchLocked(
     }
   } catch (error) {
     // o vault não grava nada quando recusa; o que os passos anteriores gravaram volta
-    if (results.some((result) => result.changed)) await rollback(ctx, snapshot);
+    await undoFiles();
+    if (results.some((result) => result.changed) || files !== undefined) await rollback(ctx, snapshot);
     throw toBrainError(error);
   }
-  const lines = batch.steps.map((step, i) => {
+  const noteLines = batch.steps.map((step, i) => {
     const result = results[i];
     return result === undefined || !result.changed ? null : (step.change?.(result) ?? toCommitChange(result));
   });
-  const changes = lines.filter((line): line is CommitChange => line !== null).map(formatChangeLine);
+  const filePaths = files?.paths ?? [];
+  // só arquivos mudaram: a linha-resumo abre o commit (e vai para o diário), para a operação ter uma ação
+  const lines =
+    noteLines.every((line) => line === null) && filePaths.length > 0 && files !== undefined
+      ? [files.summary]
+      : noteLines;
+  const changes = [
+    ...lines.filter((line): line is CommitChange => line !== null).map(formatChangeLine),
+    ...(filePaths.length > 0 ? (files?.lines ?? []) : []),
+  ];
   if (changes.length === 0) return { op, commit: null, results, changed: false, warnings, changes, approval };
 
   const before = await headSha(ctx.root).catch(() => head);
@@ -1081,6 +1123,7 @@ export async function executeBatchLocked(
         ...results.flatMap((result) =>
           result.changed ? [result.path, ...(result.from === undefined ? [] : [result.from])] : [],
         ),
+        ...filePaths,
         indexMd,
         LOG_MD,
       ]),
@@ -1088,7 +1131,10 @@ export async function executeBatchLocked(
     const header = batch.header?.trim();
     const body: (string | CommitChange)[] =
       header === undefined || header === ''
-        ? lines.filter((line): line is CommitChange => line !== null)
+        ? [
+            ...lines.filter((line): line is CommitChange => line !== null),
+            ...(filePaths.length > 0 ? (files?.lines ?? []) : []),
+          ]
         : [header, ...changes.map((line) => `- ${line}`)];
     if (approval !== null && ctx.actor === 'agent') body.push(approvedLine(approval));
     const message = await commitMessage(ctx, {
@@ -1110,6 +1156,7 @@ export async function executeBatchLocked(
         return { op, commit: now, results, changed: true, warnings, changes, approval };
       }
     }
+    await undoFiles();
     await rollback(ctx, snapshot);
     throw toBrainError(error);
   }
@@ -1130,6 +1177,13 @@ export function checkMemoryInput(ctx: BrainContext, input: RememberInput, approv
     );
   }
   const type: NoteType = input.type;
+  if (type === 'task') {
+    // a tarefa tem pasta, arquivos e seções próprias: só as operações de trabalho a criam
+    throw invalid(
+      'tarefas (type: task) não se gravam com remember: elas moram em work/<projeto>/<tarefa>/',
+      'Use work_start para abrir ou retomar uma tarefa e work_save para gravar o andamento.',
+    );
+  }
   if (type === 'rule' && ctx.actor !== 'human' && approval === null) throw ruleRefused();
   if (typeof input.content !== 'string') throw invalid('"content" deveria ser um texto');
   assertNoLeadingBom(ctx, input.content);

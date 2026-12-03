@@ -110,6 +110,7 @@ export const recallOutput = z.object({
   task: z.string(),
   scope: z.string().nullable(),
   rules: z.array(dataItem),
+  work: z.array(dataItem),
   handoff: dataItem.nullable(),
   handoff_seen: z.object({ at: z.string(), session: z.string() }).nullable(),
   preferences: z.array(dataItem),
@@ -374,6 +375,9 @@ export const syncOutput = z.object({
       where: z.enum(['pending', 'outgoing']),
     }),
   ),
+  excluded: z
+    .array(z.object({ path: z.string(), reason: z.enum(['too_large', 'secret']), detail: z.string() }))
+    .exactOptional(),
   attempts: z.number(),
   ms: z.number(),
   branch: z.string().nullable(),

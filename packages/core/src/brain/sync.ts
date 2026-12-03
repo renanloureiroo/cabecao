@@ -53,6 +53,15 @@ export interface SyncOutput {
     readonly description: string;
     readonly where: 'pending' | 'outgoing';
   }[];
+  /**
+   * Arquivos temporários de tarefa (`work/<p>/<t>/files/...`) que ficaram fora do git por serem grandes demais
+   * (`too_large`) ou terem possível segredo (`secret`): só no disco desta máquina, no `.git/info/exclude`.
+   */
+  readonly excluded: readonly {
+    readonly path: string;
+    readonly reason: 'too_large' | 'secret';
+    readonly detail: string;
+  }[];
   readonly attempts: number;
   readonly ms: number;
   readonly branch: string | null;
@@ -147,6 +156,7 @@ export function toSyncOutput(result: SyncResult): SyncOutput {
       description: hit.description,
       where: hit.where,
     })),
+    excluded: (result.excluded ?? []).map((item) => ({ path: item.path, reason: item.reason, detail: item.detail })),
     attempts: result.attempts,
     ms: result.ms,
     branch: result.branch,

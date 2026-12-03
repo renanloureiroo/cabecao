@@ -6,7 +6,7 @@ import { ATOMIC_TMP_PREFIX, ATOMIC_TMP_SUFFIX, normalizeNfc } from '../util/inde
 import type { BrainConfig } from './config.ts';
 import { LOG_MD } from './config.ts';
 import { isPrivateTarget } from './paths.ts';
-import { isArchivedPath } from './schema.ts';
+import { isArchivedPath, isWorkFilesPath, WORK_DIR } from './schema.ts';
 
 export interface NoteFile {
   /** Caminho relativo ao cérebro, com `/` e em NFC. É a chave da nota em todo o resto do sistema. */
@@ -18,7 +18,7 @@ export interface NoteFile {
   readonly diskPath: string;
   readonly mtimeMs: number;
   readonly size: number;
-  /** Está em `memory/_archive/`. */
+  /** Está em `memory/_archive/` ou em `work/_archive/`. */
   readonly archived: boolean;
 }
 
@@ -65,7 +65,9 @@ async function drain<T>(queue: T[], worker: (item: T) => Promise<void>): Promise
 const gone = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
 
 /**
- * Lista os arquivos `.md` dentro das `noteDirs`, ordenados por `path` (ordem de código, igual em qualquer máquina).
+ * Lista os arquivos `.md` dentro das `noteDirs` e da área de trabalho (`work/`, pasta de notas implícita), ordenados
+ * por `path` (ordem de código, igual em qualquer máquina). As pastas `files/` das tarefas ficam de fora: o que mora
+ * nelas são arquivos soltos, não notas (`isWorkFilesPath`).
  *
  * Ignora pastas e arquivos ocultos (`.git/`, `.cabecao/`, `.obsidian/`, `.trash/`...), os temporários da escrita
  * atômica, o que não for `.md`, e também o catálogo (`indexMd`) e o diário (`log.md`), que não são notas. Uma pasta
@@ -94,11 +96,11 @@ export async function listNoteFiles(
     /** A pasta foi alcançada por um link simbólico. */
     readonly linked: boolean;
   }
-  // uma pasta de notas dentro de outra já é coberta pela de fora
-  const dirs = config.noteDirs.filter(
+  // uma pasta de notas dentro de outra já é coberta pela de fora; `work` entra sempre (pasta implícita)
+  const all = [...config.noteDirs, WORK_DIR];
+  const dirs = all.filter(
     (dir, i) =>
-      config.noteDirs.indexOf(dir) === i &&
-      !config.noteDirs.some((outer) => outer !== dir && (outer === '.' || dir.startsWith(`${outer}/`))),
+      all.indexOf(dir) === i && !all.some((outer) => outer !== dir && (outer === '.' || dir.startsWith(`${outer}/`))),
   );
   const queue: Task[] = dirs.map((dir) => ({
     rel: dir === '.' ? '' : dir,
@@ -110,7 +112,7 @@ export async function listNoteFiles(
 
   const addFile = (rel: string, mtimeMs: number, size: number): void => {
     const path = normalizeNfc(rel);
-    if (excluded.has(path.toLowerCase())) return;
+    if (excluded.has(path.toLowerCase()) || isWorkFilesPath(path)) return;
     if (!found.has(path)) found.set(path, { path, diskPath: rel, mtimeMs, size, archived: isArchivedPath(path) });
   };
 
@@ -132,6 +134,8 @@ export async function listNoteFiles(
       const name = entry.name;
       if (name.charCodeAt(0) === 46 /* . */) continue;
       const child = rel === '' ? name : `${rel}/${name}`;
+      // a pasta `files/` de uma tarefa: arquivos soltos, nem desce nela
+      if (isWorkFilesPath(`${child}/x`)) continue;
       if (entry.isDirectory()) queue.push({ rel: child, kind: 'dir', linked });
       else if (entry.isSymbolicLink()) queue.push({ rel: child, kind: 'link', linked });
       else if (entry.isFile() && isNoteName(name)) queue.push({ rel: child, kind: 'file', linked });

@@ -10,6 +10,7 @@
 // de binário E conteúdo de binário (assinatura do formato ou byte nulo no começo). Um `.md` com um byte nulo continua
 // sendo texto e é escaneado.
 import { createReadStream } from 'node:fs';
+import type { ScanSecretsOptions } from '../security/index.ts';
 import { scanFrontmatterSecrets, scanSecrets } from '../security/index.ts';
 import { type GitContext, git, gitStream, objectSizes, readObjects } from './git.ts';
 import type { SecretLocation } from './types.ts';
@@ -134,6 +135,7 @@ function lineStarts(text: string): number[] {
 class TextScanner {
   private readonly path: string;
   private readonly where: SecretLocation['where'];
+  private readonly options: ScanSecretsOptions;
   private readonly decoder = new TextDecoder('utf-8', { ignoreBOM: true });
   private pending = '';
   /** Linha (a partir de 1) do primeiro caractere de `pending`. */
@@ -144,9 +146,10 @@ class TextScanner {
   private acceptFrom = 0;
   readonly hits: ScanHit[] = [];
 
-  constructor(path: string, where: SecretLocation['where']) {
+  constructor(path: string, where: SecretLocation['where'], options: ScanSecretsOptions = {}) {
     this.path = path;
     this.where = where;
+    this.options = options;
   }
 
   push(bytes: Uint8Array): void {
@@ -175,7 +178,7 @@ class TextScanner {
         if (boundary - previous <= OVERLAP_CHARS) next = previous;
       }
     }
-    const findings = scanSecrets(text);
+    const findings = scanSecrets(text, this.options);
     if (findings.length > 0) {
       const starts = lineStarts(text);
       for (const finding of findings) {
@@ -261,16 +264,22 @@ class FrontmatterCollector {
 export class FileScanner {
   private readonly path: string;
   private readonly where: SecretLocation['where'];
+  private readonly options: ScanSecretsOptions;
   private readonly text: TextScanner;
   private readonly frontmatter: FrontmatterCollector | null;
   private head: Buffer[] = [];
   private headLength = 0;
   private kind: 'binary' | 'text' | null = null;
 
-  constructor(path: string, where: SecretLocation['where']) {
+  /**
+   * `options.honorAllowMarker: false` para o que um agente gravou (os arquivos temporários de `work/`): o marcador
+   * `cabecao:allow-secret` só vale em texto do usuário.
+   */
+  constructor(path: string, where: SecretLocation['where'], options: ScanSecretsOptions = {}) {
     this.path = path;
     this.where = where;
-    this.text = new TextScanner(path, where);
+    this.options = options;
+    this.text = new TextScanner(path, where, options);
     this.frontmatter = /\.md$/i.test(path) ? new FrontmatterCollector() : null;
   }
 
@@ -294,7 +303,7 @@ export class FileScanner {
     if (start === '') return hits;
     // um achado que o texto cru já acusou na mesma linha, com a mesma regra, não se repete
     const seen = new Set(hits.map((hit) => `${hit.line}\0${hit.rule}`));
-    for (const finding of scanFrontmatterSecrets(start)) {
+    for (const finding of scanFrontmatterSecrets(start, this.options)) {
       if (seen.has(`${finding.line}\0${finding.rule}`)) continue;
       seen.add(`${finding.line}\0${finding.rule}`);
       hits.push({
@@ -324,8 +333,13 @@ export class FileScanner {
 }
 
 /** Escaneia um conteúdo que já está na memória. */
-export function scanFile(path: string, data: Uint8Array, where: SecretLocation['where']): ScanHit[] {
-  const scanner = new FileScanner(path, where);
+export function scanFile(
+  path: string,
+  data: Uint8Array,
+  where: SecretLocation['where'],
+  options: ScanSecretsOptions = {},
+): ScanHit[] {
+  const scanner = new FileScanner(path, where, options);
   scanner.push(data);
   return scanner.end();
 }
@@ -341,8 +355,9 @@ export async function scanWorktreeFile(
   file: string,
   path: string,
   where: SecretLocation['where'],
+  options: ScanSecretsOptions = {},
 ): Promise<WorktreeScan> {
-  const scanner = new FileScanner(path, where);
+  const scanner = new FileScanner(path, where, options);
   try {
     const stream = createReadStream(file, { highWaterMark: SMALL_FILE_BYTES });
     for await (const chunk of stream) {

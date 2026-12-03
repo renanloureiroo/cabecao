@@ -18,6 +18,7 @@ import type { BrainContext } from './context.ts';
 import { withFreshIndex } from './context.ts';
 import type { IssueOutput } from './errors.ts';
 import { BrainError } from './errors.ts';
+import { markSaved } from './local-state.ts';
 import { linkFor } from './relate.ts';
 import type { Prepared } from './write.ts';
 import { assertAgentText, executeBatch, invalid, isRecord, prepareMemory, titleFromContent } from './write.ts';
@@ -205,6 +206,8 @@ export async function handoffSave(ctx: BrainContext, input: HandoffSaveInput): P
     return { steps };
   });
 
+  // a marca da última gravação da sessão (o hook de parada a consulta): fora do git, melhor esforço
+  await markSaved(ctx.root, input.session_handle, { task: null, op: out.op }, ctx.now());
   const results = out.results;
   const handoffResult = results.at(-1);
   if (handoffResult === undefined) throw new BrainError('invalid_argument', 'o handoff não foi gravado');

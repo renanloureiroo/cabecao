@@ -23,6 +23,7 @@ export type {
   DefaultRemoteBranchOptions,
   RestorePoint,
   StatusEntry,
+  StatusOptions,
   TrailerCommit,
   TrailerQuery,
 } from './ops.ts';
@@ -31,6 +32,8 @@ export {
   createRestorePoint,
   currentBranch,
   defaultRemoteBranch,
+  exactIgnorePattern,
+  excludeLocally,
   findCommitsByTrailer,
   headSha,
   isRepo,

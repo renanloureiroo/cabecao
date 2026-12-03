@@ -2,9 +2,9 @@
  * Operações de git usadas pelo resto do núcleo. Todas passam por `runGit`: sem shell, sem interação e só com o
  * binário `git` do usuário.
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { type CommitTrailers, formatDate, parseCommitTrailers } from './commit-message.ts';
 import { GitError, GitStateError } from './errors.ts';
 import { type GitOpOptions, type GitResult, runGit } from './run.ts';
@@ -90,9 +90,20 @@ export interface StatusEntry {
   origPath?: string;
 }
 
+export interface StatusOptions extends GitOpOptions {
+  /** Só estes caminhos (pastas ou arquivos, relativos à raiz, literais). Padrão: o repositório inteiro. */
+  readonly paths?: readonly string[];
+}
+
 /** `git status --porcelain=v1 -z`, com cada arquivo não rastreado listado individualmente. */
-export async function statusPorcelain(repo: string, options: GitOpOptions = {}): Promise<StatusEntry[]> {
-  const { stdout } = await git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], options);
+export async function statusPorcelain(repo: string, options: StatusOptions = {}): Promise<StatusEntry[]> {
+  const { paths, ...rest } = options;
+  const args =
+    paths === undefined
+      ? ['status', '--porcelain=v1', '-z', '--untracked-files=all']
+      : ['--literal-pathspecs', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...paths];
+  if (paths !== undefined && paths.length === 0) return [];
+  const { stdout } = await git(repo, args, rest);
   const tokens = stdout.split('\0');
   const entries: StatusEntry[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -106,6 +117,59 @@ export async function statusPorcelain(repo: string, options: GitOpOptions = {}):
     entries.push(entry);
   }
   return entries;
+}
+
+/**
+ * Padrão do `.git/info/exclude` que casa exatamente um arquivo: ancorado na raiz (`/`), com os curingas e a barra
+ * invertida escapados e os espaços do fim protegidos. `null` para um caminho que o formato não representa (quebra de
+ * linha no nome).
+ */
+export function exactIgnorePattern(path: string): string | null {
+  if (/[\r\n]/.test(path) || path === '') return null;
+  const escaped = path.replace(/[\\*?[\]!#]/g, (char) => `\\${char}`).replace(/ (?= *$)/g, '\\ ');
+  return `/${escaped}`;
+}
+
+/**
+ * Acrescenta caminhos ao `.git/info/exclude` do repositório (local desta máquina: não vai para o remoto e não muda o
+ * `.gitignore` do usuário). Cada um vira um padrão exato (`exactIgnorePattern`); os que já estão lá não se repetem.
+ * Devolve os caminhos acrescentados. Só vale para arquivo NÃO rastreado: o git continua vendo as mudanças de um
+ * arquivo que já está num commit.
+ */
+export async function excludeLocally(
+  repo: string,
+  paths: readonly string[],
+  options: GitOpOptions = {},
+): Promise<string[]> {
+  const patterns = new Map<string, string>();
+  for (const path of paths) {
+    const pattern = exactIgnorePattern(path);
+    if (pattern !== null) patterns.set(pattern, path);
+  }
+  if (patterns.size === 0) return [];
+  const { stdout } = await git(repo, ['rev-parse', '--git-path', 'info/exclude'], options);
+  const relative = stdout.trim();
+  const file = isAbsolute(relative) ? relative : join(repo, relative);
+  let current = '';
+  try {
+    current = await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const present = new Set(current.split(/\r?\n/).map((line) => line.trim()));
+  const added: string[] = [];
+  let text = current === '' || current.endsWith('\n') ? current : `${current}\n`;
+  for (const [pattern, path] of patterns) {
+    if (present.has(pattern)) continue;
+    text += `${pattern}\n`;
+    present.add(pattern);
+    added.push(path);
+  }
+  if (added.length > 0) {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, text, 'utf8');
+  }
+  return added;
 }
 
 export interface DefaultRemoteBranchOptions extends GitOpOptions {
