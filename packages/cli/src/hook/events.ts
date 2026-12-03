@@ -1,18 +1,19 @@
-// A lógica dos hooks de cobrança que precisam do núcleo (`cabecao hook prompt|stop|compact|subagent`). O hook de ação
-// (`tool`) não passa por aqui: ele roda a cada ação do agente e fica em `commands/hook.ts`, sem carregar o núcleo.
+// A lógica dos hooks que precisam do núcleo (`cabecao hook start|prompt|stop|compact|subagent|end`). O hook de ação
+// (`tool`) não passa por aqui: ele roda a cada ação do agente e fica em `commands/hook.ts`, sem carregar o núcleo. O
+// início (`start`) e o fim (`end`) reusam a lógica de `recall --hook` e `sync --hook`.
 //
 // Cada função recebe a entrada já traduzida pelo módulo do cliente e devolve o que decidiu (`HookOutcome`); quem
 // escreve a saída, com o prazo e a saída vazia em qualquer erro, é `commands/hook.ts`. Nenhuma delas lê a conversa: o
 // pedido do usuário só serve para a busca (e não é gravado), e a entrada e a saída das ferramentas nunca chegam aqui.
-import { activeTaskOf, lastSaveOf } from '@cabecao/core';
+import { activeTaskOf, lastSaveOf, lastTaskSaveIn } from '@cabecao/core';
 import { homeDir, withBrain } from '../brain.ts';
-import { nonEmptyAbsolute } from '../commands/recall.ts';
 import type { CommandContext } from '../types.ts';
 import { hookBrainRoot } from './brain-root.ts';
 import { renderPromptContext } from './briefing.ts';
 import type { HookClient, HookEventInput, HookOutcome } from './clients/types.ts';
 import { projectFingerprint } from './fingerprint.ts';
-import { projectOf } from './project.ts';
+import { projectOf, sessionDir } from './project.ts';
+import { matchedTerms, promptTerms, requiredTerms } from './relevance.ts';
 import type { SessionState, WorkPoint } from './session.ts';
 import { checkpointOff, countActions, newSession, readSession, searchablePrompt, writeSession } from './session.ts';
 import { checkpointReason, compactInstructions, subagentContext, taskRef } from './texts.ts';
@@ -30,7 +31,11 @@ export interface HookDeps {
 
 const NONE: HookOutcome = { kind: 'none' };
 
-/** O `prompt`: as notas que casam com o pedido, só por palavra-chave, no escopo do projeto e no global. */
+/**
+ * O `prompt`: as notas que casam com o pedido, só por palavra-chave, no escopo do projeto e no global. Busca só com os
+ * termos significativos do pedido e só deixa entrar o trecho que casa com pelo menos dois deles (`relevance.ts`): na
+ * dúvida, nada entra.
+ */
 export async function promptHook(
   ctx: CommandContext,
   client: HookClient,
@@ -40,6 +45,8 @@ export async function promptHook(
   // pedido curto ou comando do cliente (/clear, /compact...): nada a buscar
   const prompt = searchablePrompt(input.prompt);
   if (prompt === null) return NONE;
+  const terms = promptTerms(prompt);
+  if (terms.length === 0) return NONE;
   const root = await hookBrainRoot(ctx);
   const state = input.sessionId === null ? null : await readSession(root, input.sessionId);
   let scope: string;
@@ -51,18 +58,25 @@ export async function promptHook(
     } catch {
       home = null;
     }
-    const cwd = nonEmptyAbsolute(ctx.env.CLAUDE_PROJECT_DIR) ?? input.cwd ?? ctx.cwd;
-    const project = await projectOf(cwd, { brainRoot: root, home });
+    const cwd = sessionDir(ctx.env, client, input.cwd, ctx.cwd);
+    const project = cwd === null ? null : await projectOf(cwd, { brainRoot: root, home });
     scope = project === null ? 'global' : `project:${project.slug}`;
   }
   // só palavra-chave: o runtime de embeddings não é carregado
   const output = await withBrain(ctx, root, (brain) =>
-    brain.search({ query: prompt, scope, mode: 'keyword', limit: PROMPT_SEARCH_LIMIT }),
+    brain.search({ query: terms.join(' '), scope, mode: 'keyword', limit: PROMPT_SEARCH_LIMIT }),
   );
   const seen = new Set(state?.injected ?? []);
-  // vigentes, ainda não postas nesta sessão; as regras do usuário já vêm no briefing, e uma "regra" que não é dele
-  // não pode aparecer como regra
-  const hits = output.hits.filter((hit) => hit.validity === 'current' && hit.type !== 'rule' && !seen.has(hit.id));
+  const required = requiredTerms(terms);
+  // vigentes, ainda não postas nesta sessão, que casam com termos bastantes do pedido; as regras do usuário já vêm no
+  // briefing, e uma "regra" que não é dele não pode aparecer como regra
+  const hits = output.hits.filter(
+    (hit) =>
+      hit.validity === 'current' &&
+      hit.type !== 'rule' &&
+      !seen.has(hit.id) &&
+      matchedTerms(hit, terms, output.mode) >= required,
+  );
   const context = renderPromptContext(hits, { nonce: deps.nonce(), notice: output.data_notice });
   if (context === null) return NONE;
   if (input.sessionId !== null) {
@@ -83,8 +97,11 @@ export async function promptHook(
 
 /**
  * O `stop`: cobra a gravação quando houve trabalho desde a linha de base (a impressão digital do repositório do projeto
- * mudou, ou houve `CHECKPOINT_ACTIONS` ações) e nenhuma gravação desta sessão veio depois dela. Uma gravação mais nova
- * faz a linha de base andar. Nunca cobra duas vezes o mesmo estado (compara com a última cobrança), nunca com
+ * mudou, ou houve `CHECKPOINT_ACTIONS` ações) e nenhuma gravação veio depois dela. Conta como gravação a desta sessão
+ * (`work_save`, `work_close` ou `handoff_save` com o `session_handle` do briefing) e também a de uma TAREFA do mesmo
+ * escopo da sessão feita com qualquer outro handle (o agente que chamou `recall` por conta própria recebe outro); um
+ * `handoff_save` com outro handle não conta, porque não diz de que projeto é. Uma gravação mais nova faz a linha de
+ * base andar. Nunca cobra duas vezes o mesmo estado (compara com a última cobrança), nunca com
  * `stop_hook_active`, nunca na pasta do próprio cérebro nem sem o estado da sessão.
  */
 export async function stopHook(
@@ -104,10 +121,12 @@ export async function stopHook(
     fingerprint: state.project_root === null ? null : await projectFingerprint(ctx.exec, state.project_root),
     actions: await countActions(root, input.sessionId),
   };
-  const save = await lastSaveOf(root, state.session_handle);
+  const own = await lastSaveOf(root, state.session_handle);
+  const scoped = await lastTaskSaveIn(root, state.scope ?? 'global');
   const write = (next: Partial<SessionState>) =>
     writeSession(root, input.sessionId as string, { ...state, ...next, updated: current.at });
-  if (save !== null && save.at > state.baseline.at) {
+  const baselineAt = state.baseline.at;
+  if ([own, scoped].some((save) => save !== null && save.at > baselineAt)) {
     // gravou depois da linha de base: o trabalho até aqui está no cérebro
     await write({ baseline: current, nagged: null });
     return NONE;
@@ -135,6 +154,25 @@ export async function stopHook(
   // a cobrança só sai depois de anotada: se não der para anotar, não cobra (senão cobraria de novo o mesmo estado)
   await write({ baseline, nagged: current });
   return { kind: 'block', reason };
+}
+
+/** O `start`: o briefing do início de sessão (o mesmo do `recall --hook`), na saída do cliente. */
+export async function startHook(
+  ctx: CommandContext,
+  client: HookClient,
+  input: HookEventInput,
+  deps: HookDeps,
+): Promise<HookOutcome> {
+  const { hookBriefing } = await import('../commands/recall.ts');
+  const briefing = await hookBriefing(ctx, deps, input, client);
+  return { kind: 'context', text: briefing.text };
+}
+
+/** O `end`: dispara o sync em segundo plano (o mesmo do `sync --hook`) e volta na hora. */
+export async function endHook(ctx: CommandContext, client: HookClient, input: HookEventInput): Promise<HookOutcome> {
+  const { hookSyncNote, startHookSync } = await import('../commands/sync.ts');
+  await startHookSync(ctx, hookSyncNote(client.events.end ?? 'end', client.label, input.reason));
+  return NONE;
 }
 
 async function sessionTask(

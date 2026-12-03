@@ -1,14 +1,13 @@
 # Plugin do Claude Code
 
-O plugin liga o Cabeção ao Claude Code sem configuração manual. Ele traz cinco coisas:
+O plugin liga o Cabeção ao Claude Code sem configuração manual. Ele traz quatro coisas:
 
-- **o servidor MCP do Cabeção, embutido**: as 20 tools (`recall`, `search`, `remember`, `handoff_save`...), mais o `ask` quando você ativa um provedor, sobem com `node`, a partir do bundle que vem dentro do plugin, sem `npx` e sem rede (0,05 s por início, contra 1,4 s do `npx`);
-- **o hook de início de sessão**: roda `cabecao recall --hook` e põe no contexto do agente as regras de uso e o briefing do cérebro (suas regras, as tarefas em andamento, o último handoff, preferências, armadilhas e memórias do projeto), marcado como dado e abaixo de 10 mil caracteres;
-- **os hooks de cobrança** (`cabecao hook <evento>`): a cada pedido, as notas do cérebro que casam com ele; ao fim de uma resposta com trabalho não gravado, um ponto de controle que pede para gravar antes de parar; antes de compactar, instruções para o resumo não perder a sessão; e um contexto curto para cada subagente;
+- **o servidor MCP do Cabeção, embutido**: as 17 tools (`recall`, `search`, `remember`, `handoff_save`...), mais o `ask` quando você ativa um provedor, sobem com `node`, a partir do bundle que vem dentro do plugin, sem `npx` e sem rede (0,05 s por início, contra 1,4 s do `npx`);
+- **o hook de início de sessão**: roda `cabecao recall --hook` e põe no contexto do agente as regras de uso e o briefing do cérebro (suas regras, o último handoff, preferências, armadilhas e memórias do projeto), marcado como dado e abaixo de 10 mil caracteres;
 - **o hook de fim de sessão**: roda `cabecao sync --hook`, que dispara o sync num processo em segundo plano e volta na hora (o Claude Code dá só 1,5 s a esse hook);
 - **as skills do Cabeção** (fonte: [`integrations/skills/`](../skills/)), copiadas para `skills/` no passo de versão: o plugin corresponde à versão publicada.
 
-O hook de pedido usa o texto do pedido só para buscar no cérebro e não o grava em lugar nenhum; nenhum hook lê a transcrição da conversa nem as entradas e saídas das ferramentas. O que entra no cérebro é só o que o agente grava pelas tools, como sem o plugin: os hooks cobram, quem grava é o agente.
+Nenhum hook lê, copia ou grava a conversa. O que entra no cérebro é só o que o agente grava pelas tools, como sem o plugin.
 
 ## Instalar
 
@@ -45,17 +44,10 @@ cabecao install-client --remove claude-code
 
 | Quando | Comando | O que acontece |
 |---|---|---|
-| A sessão começa (também em `resume`, `clear` e `compact`) | `cabecao recall --hook` | Lê o JSON da sessão, deriva o escopo `project:<pasta>` da pasta do projeto e devolve o briefing em `hookSpecificOutput.additionalContext`. Grava o estado da sessão em `<cérebro>/.cabecao/sessions/` (fora do git): o `session_handle`, o escopo e a linha de base do trabalho. Depois de `resume` e `compact`, mantém o mesmo `session_handle` e lembra a tarefa aberta. |
-| O usuário manda um pedido | `cabecao hook prompt` | Busca por palavra-chave (sem embeddings, prazo de 2 s) com o texto do pedido, no escopo do projeto e no global, e põe até 5 trechos (2.500 caracteres) no bloco de dados. Nada para pedido curto (menos de 12 caracteres), para comando (`/...`) ou sem resultado; uma nota já posta na sessão não volta. O pedido não é gravado. |
-| Depois de cada ação do agente (em segundo plano) | `cabecao hook tool` | Acrescenta uma marca ao contador de ações da sessão. Não lê a entrada nem a saída da ferramenta e não abre o banco. |
-| O agente termina uma resposta | `cabecao hook stop` | O ponto de controle: se o repositório do projeto mudou (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado; o conteúdo nunca é lido) ou houve 20 ações desde a última gravação (`work_save`, `work_close` ou `handoff_save` desta sessão), impede a parada uma vez e pede `work_save` (ou `work_start` antes) e `remember` do que for durável; o agente pode encerrar se não houve trabalho a continuar. Nunca cobra duas vezes o mesmo estado, nem na pasta do cérebro. `CABECAO_HOOK_CHECKPOINT=off` desliga. |
-| Antes de compactar | `cabecao hook compact` | Instruções para o resumo preservar o `session_handle`, a tarefa aberta e o que ainda não foi gravado. |
-| Um subagente começa | `cabecao hook subagent` | Contexto curto: as regras de uso resumidas, o `session_handle` e a tarefa da sessão pai. |
+| A sessão começa (também em `resume`, `clear` e `compact`) | `cabecao recall --hook` | Lê o JSON da sessão, deriva o escopo `project:<pasta>` da pasta do projeto e devolve o briefing em `hookSpecificOutput.additionalContext`. Sem cérebro ou com qualquer erro, devolve `{}` e a sessão começa normalmente. |
 | A sessão termina | `cabecao sync --hook` | Dispara `cabecao sync --log` num processo destacado, que sobrevive ao Claude Code fechar, e volta em milissegundos. O resultado vai para `<cérebro>/.cabecao/logs/sync.log`. |
 
-Todo hook sai com 0: sem cérebro, com o banco ocupado, no prazo estourado ou em qualquer erro, a saída é vazia (`{}`) e o motivo vai para o stderr. Uma sessão nunca quebra nem trava por causa de um hook.
-
-O que eles **não** fazem: não leem a transcrição da conversa nem as entradas e saídas das ferramentas; não gravam o texto dos pedidos; não gravam nada no cérebro (quem grava é o agente, pelas tools); não usam rede além do `git push`/`pull` do próprio sync.
+O que eles **não** fazem: não capturam prompts, respostas nem chamadas de tools; não bloqueiam o encerramento para pedir um handoff (o handoff fica por conta das regras de uso); não usam rede além do `git push`/`pull` do próprio sync.
 
 ## Como o bundle chega ao plugin
 
@@ -80,6 +72,5 @@ Para não mexer na sua configuração do Claude Code, use uma pasta de configura
 ## Problemas
 
 - O servidor não conecta (`claude mcp list` mostra `plugin:cabecao:cabecao ... Failed to connect`): rode `cabecao doctor`; confira se o `node` do `PATH` é 22.16 ou mais novo e se `brain_dir` aponta para um cérebro.
-- O briefing não aparece: rode à mão `echo '{}' | node <pasta do plugin>/server/cabecao.mjs recall --hook`; o motivo sai no stderr. Os outros hooks também: `echo '{}' | node <pasta do plugin>/server/cabecao.mjs hook stop`.
-- O ponto de controle cobra demais: `CABECAO_HOOK_CHECKPOINT=off` no ambiente do Claude Code desliga só ele.
+- O briefing não aparece: rode à mão `echo '{}' | node <pasta do plugin>/server/cabecao.mjs recall --hook`; o motivo sai no stderr.
 - O sync do fim de sessão: veja `<cérebro>/.cabecao/logs/sync.log`.

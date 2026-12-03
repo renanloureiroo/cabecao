@@ -129,6 +129,11 @@ export interface SaveMark {
   readonly at: string;
   /** `id` da tarefa gravada; `null` num `handoff_save`. */
   readonly task: string | null;
+  /**
+   * Escopo da tarefa gravada (`project:<slug>` ou `global`); `null` num `handoff_save` e nas marcas de antes deste
+   * campo. É o que deixa o hook de parada aceitar a gravação de uma tarefa do mesmo projeto feita com outro handle.
+   */
+  readonly scope: string | null;
   /** A operação (`op`) da gravação; `null` quando nada mudou e não houve commit. */
   readonly op: string | null;
 }
@@ -139,6 +144,8 @@ interface WorkSessions {
 }
 
 const text = (value: unknown): value is string => typeof value === 'string';
+/** Escopo aceito numa marca de gravação. */
+const SAVE_SCOPE = /^(?:global|project:[a-z0-9_-]{1,64})$/;
 
 function parseSessions(raw: string): WorkSessions {
   const out: WorkSessions = { active: {}, saved: {} };
@@ -156,9 +163,11 @@ function parseSessions(raw: string): WorkSessions {
     const saved = value?.saved;
     if (typeof saved === 'object' && saved !== null && !Array.isArray(saved)) {
       for (const [session, item] of Object.entries(saved as Record<string, unknown>)) {
-        const { at, task, op } = (item ?? {}) as Record<string, unknown>;
+        const { at, task, scope, op } = (item ?? {}) as Record<string, unknown>;
         if (isUlid(session) && text(at) && (task === null || text(task)) && (op === null || text(op))) {
-          out.saved[session] = { at, task, op };
+          // marca de antes do campo `scope`, ou escopo estranho: vale só para a própria sessão
+          const known = task !== null && text(scope) && SAVE_SCOPE.test(scope) ? scope : null;
+          out.saved[session] = { at, task, scope: known, op };
         }
       }
     }
@@ -253,4 +262,18 @@ export async function markSaved(root: string, session: string, mark: Omit<SaveMa
 /** A última gravação da sessão nesta máquina, ou `null`. Nunca lança. É o que o hook de parada consulta. */
 export async function lastSaveOf(root: string, session: string): Promise<SaveMark | null> {
   return (await readSessions(root)).saved[session] ?? null;
+}
+
+/**
+ * A gravação mais nova de uma TAREFA do escopo `scope` nesta máquina, feita por qualquer sessão (`work_save` ou
+ * `work_close`; o `handoff_save` não tem tarefa e fica de fora), ou `null`. Nunca lança. O hook de parada a aceita
+ * quando o agente gravou com outro `session_handle` (o de um `recall` que ele chamou por conta própria, por exemplo).
+ */
+export async function lastTaskSaveIn(root: string, scope: string): Promise<SaveMark | null> {
+  let newestMark: SaveMark | null = null;
+  for (const mark of Object.values((await readSessions(root)).saved)) {
+    if (mark.task === null || mark.scope !== scope) continue;
+    if (newestMark === null || mark.at > newestMark.at) newestMark = mark;
+  }
+  return newestMark;
 }

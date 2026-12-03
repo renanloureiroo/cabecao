@@ -5,20 +5,22 @@ import { homeDir, resolveBrain, withBrain } from '../brain.ts';
 import { UsageError } from '../errors.ts';
 import type { Briefing } from '../hook/briefing.ts';
 import { EMPTY_HOOK_OUTPUT, recallText, renderHookBriefing, sessionStartOutput } from '../hook/briefing.ts';
-import { DEFAULT_HOOK_CLIENT } from '../hook/clients/index.ts';
+import { claudeCode } from '../hook/clients/claude-code.ts';
+import type { HookClient, HookEventInput } from '../hook/clients/types.ts';
+import { EMPTY_EVENT_INPUT } from '../hook/clients/types.ts';
 import { projectFingerprint } from '../hook/fingerprint.ts';
-import type { HookInput } from '../hook/input.ts';
 import { hookBrain, readHookInput } from '../hook/input.ts';
 import type { Project } from '../hook/project.ts';
-import { inside, projectOf } from '../hook/project.ts';
+import { inside, nonEmptyAbsolute, projectOf, sessionDir } from '../hook/project.ts';
 import type { SessionState } from '../hook/session.ts';
 import { countActions, newSession, pruneSessions, readSession, writeSession } from '../hook/session.ts';
 import { taskRef } from '../hook/texts.ts';
 import type { CommandContext, CommandResult } from '../types.ts';
 
 // `cabecao recall`: o briefing do cérebro. Para você, no terminal (`recall "<tarefa>"`); para o Claude Code, no hook de
-// início de sessão (`recall --hook`), que precisa ser rápido e nunca pode falhar a sessão. Não carrega o servidor MCP
-// nem o runtime de embeddings: o `recall` do núcleo busca só por palavra-chave.
+// início de sessão (`recall --hook`), que precisa ser rápido e nunca pode falhar a sessão. O `cabecao hook start
+// --client <id>` usa a mesma lógica (`hookBriefing`) com a entrada e a saída de outro cliente. Não carrega o servidor
+// MCP nem o runtime de embeddings: o `recall` do núcleo busca só por palavra-chave.
 
 /** Orçamento do núcleo no modo hook. Folgado: o corte fino é por caracteres, em `renderHookBriefing`. */
 export const HOOK_BUDGET_TOKENS = 4_000;
@@ -70,10 +72,7 @@ function count(output: RecallOutput): number {
   );
 }
 
-/** Uma pasta absoluta vinda do ambiente (`CLAUDE_PROJECT_DIR`), ou `null`. */
-export function nonEmptyAbsolute(value: string | undefined): string | null {
-  return value !== undefined && value !== '' && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(value) ? value : null;
-}
+export { nonEmptyAbsolute };
 
 /** Fontes do SessionStart em que a conversa continua a mesma: o `session_handle` e a linha de base continuam. */
 const SAME_CONVERSATION = new Set(['resume', 'compact']);
@@ -87,12 +86,13 @@ const SAME_CONVERSATION = new Set(['resume', 'compact']);
 async function recordSession(
   ctx: CommandContext,
   root: string,
-  input: HookInput,
+  input: HookEventInput,
   fields: {
+    client: string;
     previous: SessionState | null;
     sameConversation: boolean;
     handle: string;
-    cwd: string;
+    cwd: string | null;
     project: Project | null;
     briefing: Briefing;
   },
@@ -111,12 +111,12 @@ async function recordSession(
     const injected =
       keep && input.source === 'resume' ? [...previous.injected, ...fields.briefing.ids] : fields.briefing.ids;
     const state: SessionState = {
-      ...(keep ? previous : newSession({ client: DEFAULT_HOOK_CLIENT }, now)),
+      ...(keep ? previous : newSession({ client: fields.client }, now)),
       session_handle: fields.handle,
       cwd: fields.cwd,
       project_root: project?.root ?? null,
       scope: project === null ? null : `project:${project.slug}`,
-      in_brain: inside(fields.cwd, root),
+      in_brain: fields.cwd !== null && inside(fields.cwd, root),
       updated: now.toISOString(),
       baseline: keep && previous.baseline !== null ? previous.baseline : await point(),
       nagged: keep ? previous.nagged : null,
@@ -125,15 +125,22 @@ async function recordSession(
     await writeSession(root, sessionId, state);
     await pruneSessions(root, now);
   } catch (error) {
-    ctx.stderr.write(`cabecao recall --hook: não gravei o estado da sessão (${describe(error)}).\n`);
+    ctx.stderr.write(`cabecao: início de sessão: não gravei o estado da sessão (${describe(error)}).\n`);
   }
 }
 
-/** Briefing do modo hook: escopo pela pasta do projeto e, se nesse escopo não houver nada, todos os escopos. */
-async function hookBriefing(ctx: CommandContext, deps: RecallDeps): Promise<Briefing> {
-  const input = await readHookInput(ctx);
+/**
+ * Briefing do início de sessão (`recall --hook` e `hook start`): escopo pela pasta do projeto e, se nesse escopo não
+ * houver nada, todos os escopos. Grava o estado da sessão do cliente. `input` já vem traduzido pelo módulo do cliente.
+ */
+export async function hookBriefing(
+  ctx: CommandContext,
+  deps: Pick<RecallDeps, 'nonce'>,
+  input: HookEventInput,
+  client: HookClient,
+): Promise<Briefing> {
   const root = await resolveBrain({ ...ctx, brain: hookBrain(ctx) });
-  const cwd = nonEmptyAbsolute(ctx.env.CLAUDE_PROJECT_DIR) ?? input.cwd ?? ctx.cwd;
+  const cwd = sessionDir(ctx.env, client, input.cwd, ctx.cwd);
   let home: string | null;
   try {
     home = homeDir(ctx);
@@ -149,7 +156,7 @@ async function hookBriefing(ctx: CommandContext, deps: RecallDeps): Promise<Brie
     input.source !== null &&
     SAME_CONVERSATION.has(input.source);
   return withBrain(ctx, root, async (brain: Brain) => {
-    const project = await projectOf(cwd, { brainRoot: brain.root, home });
+    const project = cwd === null ? null : await projectOf(cwd, { brainRoot: brain.root, home });
     const task = project?.name ?? 'início de sessão';
     // a tarefa aberta ligada à branch da pasta vem primeiro na seção de tarefas
     const branch = project === null ? null : await currentBranch(ctx, project.root);
@@ -175,7 +182,15 @@ async function hookBriefing(ctx: CommandContext, deps: RecallDeps): Promise<Brie
       { ...output, session_handle: handle },
       { nonce: deps.nonce(), scopeNote, source: input.source, activeTask: active },
     );
-    await recordSession(ctx, brain.root, input, { previous, sameConversation, handle, cwd, project, briefing });
+    await recordSession(ctx, brain.root, input, {
+      client: client.id,
+      previous,
+      sameConversation,
+      handle,
+      cwd,
+      project,
+      briefing,
+    });
     return briefing;
   });
 }
@@ -208,7 +223,17 @@ async function runHook(ctx: CommandContext, deps: RecallDeps): Promise<CommandRe
     timer.unref?.();
   });
   try {
-    const result = await Promise.race([hookBriefing(ctx, deps), deadline]);
+    const briefing = async (): Promise<Briefing> => {
+      const raw = await readHookInput(ctx);
+      const input: HookEventInput = {
+        ...EMPTY_EVENT_INPUT,
+        sessionId: raw.sessionId,
+        cwd: raw.cwd,
+        source: raw.source,
+      };
+      return hookBriefing(ctx, deps, input, claudeCode);
+    };
+    const result = await Promise.race([briefing(), deadline]);
     if (result === 'timeout') {
       fail(`o briefing passou de ${deps.deadlineMs} ms`);
       // a operação pendurada (banco ocupado, disco lento) não pode prender o Claude Code

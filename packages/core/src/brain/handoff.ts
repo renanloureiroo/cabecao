@@ -207,7 +207,7 @@ export async function handoffSave(ctx: BrainContext, input: HandoffSaveInput): P
   });
 
   // a marca da última gravação da sessão (o hook de parada a consulta): fora do git, melhor esforço
-  await markSaved(ctx.root, input.session_handle, { task: null, op: out.op }, ctx.now());
+  await markSaved(ctx.root, input.session_handle, { task: null, scope: null, op: out.op }, ctx.now());
   const results = out.results;
   const handoffResult = results.at(-1);
   if (handoffResult === undefined) throw new BrainError('invalid_argument', 'o handoff não foi gravado');

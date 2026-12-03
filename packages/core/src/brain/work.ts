@@ -1388,7 +1388,12 @@ export async function workSave(ctx: BrainContext, input: WorkSaveInput): Promise
   const files = plan as FilesPlan | null;
   if (task === null || files === null) throw new BrainError('invalid_argument', 'a tarefa não foi gravada');
   const path = out.results[0]?.path ?? task.note.path;
-  await markSaved(ctx.root, session, { task: task.note.id, op: out.changed ? out.op : null }, now);
+  await markSaved(
+    ctx.root,
+    session,
+    { task: task.note.id, scope: task.note.scope, op: out.changed ? out.op : null },
+    now,
+  );
   const skippedNote =
     files.skipped.length === 0
       ? ''
@@ -1512,7 +1517,7 @@ export async function workClose(ctx: BrainContext, input: WorkCloseInput): Promi
     throw new BrainError('invalid_argument', 'a tarefa não foi fechada');
   }
   await clearActiveTask(ctx.root, session);
-  await markSaved(ctx.root, session, { task: task.note.id, op: out.op }, now);
+  await markSaved(ctx.root, session, { task: task.note.id, scope: task.note.scope, op: out.op }, now);
   const parsed = parseTaskBody(finalBody);
   const list = (key: TaskSectionKey): string[] => itemsOf(sectionOf(parsed, key)).map((text) => unescapeItem(text));
   const summary = await summaryOf(ctx, task);

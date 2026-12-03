@@ -10,6 +10,7 @@ import {
   activeTaskOf,
   BrainError,
   lastSaveOf,
+  lastTaskSaveIn,
   STALE_TASK_AFTER_DAYS,
   WORK_JOURNAL_MAX_LINES,
   WORK_LIST_MAX_ITEMS,
@@ -361,7 +362,10 @@ describe('work_save', { timeout: TEST_TIMEOUT_MS }, () => {
     const message = await commitMessageOf(dir);
     expect(message.split('\n\n')[1]).toBe('update task: Migrar o rastreio');
     expect(parseCommitTrailers(message)).toMatchObject({ op: first.op, session });
-    expect(await lastSaveOf(dir, session)).toMatchObject({ task: first.task.id, op: first.op });
+    expect(await lastSaveOf(dir, session)).toMatchObject({ task: first.task.id, scope: 'project:atlas', op: first.op });
+    // a gravação de tarefa vale para o escopo, com qualquer handle (o hook de parada consulta assim)
+    expect(await lastTaskSaveIn(dir, 'project:atlas')).toMatchObject({ task: first.task.id, op: first.op });
+    expect(await lastTaskSaveIn(dir, 'project:outro')).toBeNull();
 
     // segunda gravação: Estado e Próximo passo trocados, listas acrescidas sem repetir, Plano intacto
     await brain.workSave({
@@ -721,7 +725,9 @@ describe('recall, lint, sync e o resto do cérebro', { timeout: TEST_TIMEOUT_MS 
     const { session_handle } = await brain.recall({ task: 'x' });
     expect(await lastSaveOf(dir, session_handle)).toBeNull();
     const handoff = await brain.handoffSave({ session_handle, next: ['Continuar'] });
-    expect(await lastSaveOf(dir, session_handle)).toMatchObject({ task: null, op: handoff.op });
+    expect(await lastSaveOf(dir, session_handle)).toMatchObject({ task: null, scope: null, op: handoff.op });
+    // um handoff não tem tarefa: não vale para escopo nenhum
+    expect(await lastTaskSaveIn(dir, 'global')).toBeNull();
     const refused = await errorOf(brain.remember({ type: 'task', content: 'Uma tarefa', session_handle }));
     expect(refused.code).toBe('invalid_argument');
     expect(refused.nextStep).toMatch(/work_start/);

@@ -56,6 +56,7 @@ export {
   activeTaskOf,
   clearActiveTask,
   lastSaveOf,
+  lastTaskSaveIn,
   MAX_REMEMBERED_SESSIONS,
   markSaved,
   setActiveTask,

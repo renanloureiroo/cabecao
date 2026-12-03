@@ -8,10 +8,11 @@ import { DATA_NOTICE, LOCAL_DIR } from '@cabecao/core';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { resolveActor } from '../src/actor.ts';
 import { HOOK_DEADLINES_MS, runHook } from '../src/commands/hook.ts';
-import { PROMPT_CONTEXT_MAX_CHARS } from '../src/hook/briefing.ts';
+import { PROMPT_CONTEXT_MAX_CHARS, PROMPT_CONTEXT_MAX_ITEMS } from '../src/hook/briefing.ts';
 import { claudeCode } from '../src/hook/clients/claude-code.ts';
 import { CHECKPOINT_ACTIONS } from '../src/hook/events.ts';
 import { porcelainPaths } from '../src/hook/fingerprint.ts';
+import { matchedTerms, promptTerms, requiredTerms } from '../src/hook/relevance.ts';
 import {
   LOCAL_DIR_NAME,
   newSession,
@@ -278,6 +279,96 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
   });
 });
 
+describe('hook stop: gravação feita com outro session_handle', { timeout: TEST_TIMEOUT_MS }, () => {
+  /** Abre e grava uma tarefa no escopo dado, com o handle dado (como um agente que chamou `recall` sozinho). */
+  async function saveTask(handle: string, scope: string, title: string): Promise<void> {
+    const opened = await m.cabecao([
+      'work',
+      'start',
+      '--session',
+      handle,
+      '--scope',
+      scope,
+      '--title',
+      title,
+      '--brain',
+      brain,
+      '--json',
+    ]);
+    expect(opened.code, opened.stderr).toBe(0);
+    const saved = await m.cabecao(['work', 'save', '--session', handle, '--state', 'No meio', '--brain', brain]);
+    expect(saved.code, saved.stderr).toBe(0);
+  }
+
+  /** Um session_handle novo, de um `recall` comum (fora do briefing desta sessão). */
+  async function otherHandle(): Promise<string> {
+    const result = await m.cabecao(['recall', 'atlas', '--brain', brain, '--json']);
+    return JSON.parse(result.stdout).data.session_handle as string;
+  }
+
+  it('a gravação de uma tarefa do mesmo projeto, com qualquer handle, faz a linha de base andar', async () => {
+    const own = await start('s1');
+    const other = await otherHandle();
+    expect(other).not.toBe(own);
+    repo.status = ' M src/consumidor.ts\n';
+    await saveTask(other, 'project:atlas', 'Migrar o rastreio');
+    expect(await stop('s1')).toEqual({});
+    // e a linha de base andou: o mesmo estado não volta a ser cobrado
+    expect(await stop('s1')).toEqual({});
+  });
+
+  it('uma tarefa de outro projeto, ou um handoff com outro handle, não conta', async () => {
+    await start('s1');
+    const other = await otherHandle();
+    repo.status = ' M src/consumidor.ts\n';
+    await saveTask(other, 'project:outro', 'Coisa de outro projeto');
+    const handoff = await m.cabecao(['handoff', '--session', other, '--done', 'algo', '--brain', brain]);
+    expect(handoff.code, handoff.stderr).toBe(0);
+    expect((await stop('s1')).decision).toBe('block');
+  });
+});
+
+describe('hook prompt: precisão (melhor nada do que ruído)', { timeout: TEST_TIMEOUT_MS }, () => {
+  const ask = (prompt: string) =>
+    hook('prompt', { session_id: 'sem-inicio', cwd: project, hook_event_name: 'UserPromptSubmit', prompt });
+
+  it('os termos do pedido saem sem as palavras vazias e as de conversa', () => {
+    expect(promptTerms('Você pode me ajudar a entender a idempotência na fila do Atlas, por favor?')).toEqual([
+      'entender',
+      'idempotência',
+      'fila',
+      'atlas',
+    ]);
+    expect(promptTerms('please can you help me with this')).toEqual([]);
+    expect(requiredTerms(['a'])).toBe(1);
+    expect(requiredTerms(['a', 'b', 'c'])).toBe(2);
+    const hit = { title: 'Idempotência', heading_path: [], content: 'repetir a «entrega» não muda nada' };
+    expect(matchedTerms(hit, ['idempotência', 'entrega', 'rabbitmq'], 'or')).toBe(2);
+    expect(matchedTerms(hit, ['rabbitmq', 'sqs'], 'or')).toBe(0);
+    expect(matchedTerms(hit, ['rabbitmq', 'sqs'], 'and')).toBe(2);
+  });
+
+  it('um pedido longo sem relação com o cérebro não injeta nada, nem com uma palavra em comum', async () => {
+    // "banco" está numa armadilha do cérebro de exemplo: sozinha, não basta
+    const prompt =
+      'pode me ajudar a escrever um poema longo sobre o outono, as folhas caindo devagar no parque e um banco de praça vazio ao entardecer?';
+    const result = await ask(prompt);
+    expect(result).toMatchObject({ code: 0, stdout: '{}\n' });
+  });
+
+  it('um pedido que cita dois conceitos do cérebro injeta a nota certa, com no máximo 3 trechos', async () => {
+    const result = await ask('preciso entender a relação entre idempotência e a entrega pelo menos uma vez');
+    const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext as string;
+    expect(context).toContain('### Idempotência');
+    expect((context.match(/^### /gm) ?? []).length).toBeLessThanOrEqual(PROMPT_CONTEXT_MAX_ITEMS);
+  });
+
+  it('um pedido com um termo só basta que o trecho case com ele', async () => {
+    const result = await ask('e o rabbitmq, como ficou?');
+    expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('RabbitMQ');
+  });
+});
+
 describe('hook prompt: busca no cérebro a cada pedido', { timeout: TEST_TIMEOUT_MS }, () => {
   const ask = (sessionId: string, prompt: string, extra: Record<string, unknown> = {}) =>
     hook('prompt', { session_id: sessionId, cwd: project, hook_event_name: 'UserPromptSubmit', prompt }, extra);
@@ -300,7 +391,7 @@ describe('hook prompt: busca no cérebro a cada pedido', { timeout: TEST_TIMEOUT
     const nonce = /<cabecao-dados-([0-9a-f]+)>/.exec(context)?.[1] ?? '';
     expect(nonce.length).toBeGreaterThanOrEqual(16);
     expect(context.trimEnd().endsWith(`</cabecao-dados-${nonce}>`)).toBe(true);
-    expect((context.match(/^### /gm) ?? []).length).toBeLessThanOrEqual(5);
+    expect((context.match(/^### /gm) ?? []).length).toBeLessThanOrEqual(PROMPT_CONTEXT_MAX_ITEMS);
 
     // o texto do pedido não é gravado em lugar nenhum do cérebro
     const local = join(brain, LOCAL_DIR);
@@ -561,6 +652,14 @@ describe('peças dos hooks', () => {
       cwd: '/p',
       prompt: 'x'.repeat(1_000),
       stopHookActive: false,
+      source: null,
+      reason: null,
+    });
+    expect(claudeCode.parse('start', '{"session_id":"s","source":"compact"}').source).toBe('compact');
+    expect(claudeCode.parse('end', '{"session_id":"s","reason":"other"}').reason).toBe('other');
+    expect(claudeCode.render('end', { kind: 'none' })).toBe('');
+    expect(JSON.parse(claudeCode.render('start', { kind: 'context', text: 'b' }))).toEqual({
+      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'b' },
     });
     expect(claudeCode.parse('stop', '{"stop_hook_active":"true"}').stopHookActive).toBe(false);
     expect(claudeCode.parse('stop', '{"stop_hook_active":true}').stopHookActive).toBe(true);

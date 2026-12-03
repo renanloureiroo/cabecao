@@ -19,7 +19,8 @@ const CURRENT = [
   'README.md',
   'README.en.md',
   'packages/cli/README.md',
-  'integrations/claude-code/README.md',
+  // o README do plugin publicado é o da última versão; o atual é a fonte, copiada no passo de versão
+  'integrations/claude-code-source/README.md',
   'docs/src/pages/index.tsx',
   'docs/i18n/en/code.json',
   ...['guias/claude-desktop.md', 'referencia/mcp.md', 'comecar/conectar-clientes.md', 'em-breve.md'].flatMap((page) => [

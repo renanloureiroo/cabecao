@@ -43,15 +43,17 @@ import { homeDir, machineConfigDir, toCliError } from '../brain.ts';
 import { embeddingProvider, embeddingsCacheDir, fakeEmbedderOn, specOf } from '../embeddings.ts';
 import { CliError } from '../errors.ts';
 import type { Location } from '../install-client/clients.ts';
-import { resolveLaunch } from '../install-client/launch.ts';
-import { claudePlugin } from '../install-client/plugin.ts';
+import { resolveCommand, resolveLaunch } from '../install-client/launch.ts';
+import { claudePlugin, pluginActive } from '../install-client/plugin.ts';
 import { detectClients, readRegistrations } from '../install-client/register.ts';
+import { readHookState } from '../install-hooks/edit.ts';
+import { desiredHooks, HOOK_INSTALL_CLIENTS, HOOK_TARGETS, isHookInstallClient } from '../install-hooks/targets.ts';
 import { channel, installMethod, upgradeCommand } from '../install-method.ts';
 import { scheduleStatus } from '../schedule/system.ts';
 import { installStates, readRegistry } from '../skills/install.ts';
 import type { CliIo } from '../types.ts';
 import { VERSION } from '../version.ts';
-import type { DoctorFacts, EmbeddingsFact, IndexFact, LockFact, ScheduleFact } from './checks.ts';
+import type { DoctorFacts, EmbeddingsFact, HooksFact, IndexFact, LockFact, ScheduleFact } from './checks.ts';
 
 export type DoctorIo = Pick<CliIo, 'env' | 'platform' | 'homedir' | 'execPath' | 'binPath' | 'exec' | 'stderr'>;
 
@@ -287,6 +289,21 @@ async function identityFact(io: DoctorIo, root: string): Promise<NonNullable<Doc
   return { kind: 'ok', ident, explicit: configured || fromEnv };
 }
 
+/** Os hooks do Cabeção (`install-hooks`) nos clientes detectados e onde já houver algum. Só lê arquivos. */
+async function hooksFact(io: DoctorIo, root: string): Promise<HooksFact> {
+  const location: Location = { platform: io.platform, env: io.env, home: homeDir(io) };
+  const detected = (await detectClients(io, location)).filter(isHookInstallClient);
+  const launches = [await resolveCommand(io, [], false), await resolveCommand(io, [], true)];
+  const clients: Extract<HooksFact, { kind: 'read' }>['clients'][number][] = [];
+  for (const id of HOOK_INSTALL_CLIENTS) {
+    const target = HOOK_TARGETS[id];
+    const variants = launches.map((launch) => desiredHooks(target, launch, root, io.platform));
+    const state = await readHookState(target, target.file(location), variants);
+    if (detected.includes(id) || state.state !== 'missing') clients.push({ id, label: target.label, ...state });
+  }
+  return { kind: 'read', clients, pluginActive: pluginActive(await claudePlugin(location)) };
+}
+
 async function clientFacts(io: DoctorIo, root: string): Promise<NonNullable<DoctorFacts['clients']>> {
   const location: Location = { platform: io.platform, env: io.env, home: homeDir(io) };
   const detected = await detectClients(io, location);
@@ -446,6 +463,11 @@ export async function gatherFacts(io: DoctorIo, options: GatherOptions): Promise
       facts.skills = { kind: 'read', installs: await installStates(registry) };
     } catch (error) {
       facts.skills = { kind: 'error', message: messageOf(error).message };
+    }
+    try {
+      facts.hooks = await hooksFact(io, root);
+    } catch (error) {
+      facts.hooks = { kind: 'error', message: messageOf(error).message };
     }
   }
   return facts;

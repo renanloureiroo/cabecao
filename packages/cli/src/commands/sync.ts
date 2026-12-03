@@ -5,7 +5,7 @@ import { BRAIN_CONFIG_FILE, BrainError, isInvalidConfigError, isUlid, syncBrain,
 import { appendSyncLog, logBlock, startDetachedSync } from '../background.ts';
 import { clientOf, readMachine, resolveBrain, withBrain } from '../brain.ts';
 import { CliError, UsageError } from '../errors.ts';
-import { EMPTY_HOOK_INPUT, hookBrain, readHookInput } from '../hook/input.ts';
+import { hookBrain, readHookInput } from '../hook/input.ts';
 import { upgradeCommand } from '../install-method.ts';
 import { plural } from '../text.ts';
 import type { CommandContext, CommandResult } from '../types.ts';
@@ -178,6 +178,30 @@ function describe(error: unknown): string {
   return typeof hint === 'string' ? `${message} (${hint})` : message;
 }
 
+async function assertBrainDir(root: string): Promise<void> {
+  if (!(await isBrainDir(root))) {
+    throw new CliError(`${root} não é um cérebro (falta o ${BRAIN_CONFIG_FILE})`, {
+      code: 'not_a_brain',
+      hint: 'Confira o caminho do cérebro ou rode "cabecao init".',
+    });
+  }
+}
+
+/** A linha do log do sync que diz de onde veio o fim de sessão. */
+export function hookSyncNote(event: string, client: string, reason: string | null): string {
+  return `hook ${event} do ${client}${reason === null ? '' : `, motivo ${reason}`}`;
+}
+
+/**
+ * O fim de sessão de um hook (`sync --hook` e `hook end`): dispara o sync num processo destacado e volta na hora. Lança
+ * em qualquer problema: quem chama escreve o motivo no stderr e sai com 0.
+ */
+export async function startHookSync(ctx: CommandContext, note: string): Promise<void> {
+  const root = await resolveBrain({ ...ctx, brain: hookBrain(ctx) });
+  await assertBrainDir(root);
+  await startDetachedSync(ctx, root, note);
+}
+
 /**
  * `--detach` e `--hook`: dispara o sync num processo destacado e volta na hora (o resultado vai para
  * `.cabecao/logs/sync.log`). Com `--hook` (o fim de sessão do Claude Code), lê o JSON da sessão no stdin e nunca
@@ -189,19 +213,14 @@ async function runDetached(ctx: CommandContext): Promise<CommandResult> {
     if (ctx.values.log === true)
       throw new UsageError('--log não combina com --detach: o sync em segundo plano já grava no log');
     if (ctx.values.session !== undefined) throw new UsageError('--session não combina com --detach');
-    const input = hook ? await readHookInput(ctx) : EMPTY_HOOK_INPUT;
-    const root = await resolveBrain(hook ? { ...ctx, brain: hookBrain(ctx) } : ctx);
-    if (!(await isBrainDir(root))) {
-      throw new CliError(`${root} não é um cérebro (falta o ${BRAIN_CONFIG_FILE})`, {
-        code: 'not_a_brain',
-        hint: 'Confira o caminho do cérebro ou rode "cabecao init".',
-      });
+    if (hook) {
+      const input = await readHookInput(ctx);
+      await startHookSync(ctx, hookSyncNote(input.event ?? 'SessionEnd', 'Claude Code', input.reason));
+      return { code: 0 };
     }
-    const note = hook
-      ? `hook ${input.event ?? 'SessionEnd'} do Claude Code${input.reason === null ? '' : `, motivo ${input.reason}`}`
-      : 'cabecao sync --detach';
-    const started = await startDetachedSync(ctx, root, note);
-    if (hook) return { code: 0 };
+    const root = await resolveBrain(ctx);
+    await assertBrainDir(root);
+    const started = await startDetachedSync(ctx, root, 'cabecao sync --detach');
     return {
       code: 0,
       data: { status: 'started', pid: started.pid, log: started.log },

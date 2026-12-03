@@ -1,6 +1,6 @@
 // `cabecao uninstall [--dry-run] [--keep-cache]`: tira desta máquina tudo o que o Cabeção pôs FORA do cérebro (o npm
-// não roda nada ao desinstalar um pacote desde o npm 7): os registros do servidor MCP nos clientes de IA, as skills
-// que ele instalou, o sync agendado, a configuração da máquina e o cache (runtime e modelos de embeddings, registros
+// não roda nada ao desinstalar um pacote desde o npm 7): os registros do servidor MCP nos clientes de IA, os hooks
+// (`install-hooks`; só as entradas do Cabeção), as skills que ele instalou, o sync agendado, a configuração da máquina e o cache (runtime e modelos de embeddings, registros
 // das consolidações), e o provedor de respostas do `ask` (o `llm.json` e as chaves guardadas, no cofre do sistema e
 // em arquivo). O cérebro NUNCA é tocado: ele é seu, está no git e no remoto.
 //
@@ -15,6 +15,9 @@ import type { ClientId, Location } from '../install-client/clients.ts';
 import { CLIENT_IDS, CLIENTS } from '../install-client/clients.ts';
 import { resolveLaunch } from '../install-client/launch.ts';
 import { readRegistrations, registerClients } from '../install-client/register.ts';
+import { applyHooks, readHookState } from '../install-hooks/edit.ts';
+import type { HookInstallClientId } from '../install-hooks/targets.ts';
+import { HOOK_INSTALL_CLIENTS, HOOK_TARGETS } from '../install-hooks/targets.ts';
 import { removeProgramCommand } from '../install-method.ts';
 import { CREDENTIALS_FILE, credentialAccount, DPAPI_FILE, deleteKey } from '../llm/credentials.ts';
 import { loadLlmMachine } from '../llm/describe.ts';
@@ -27,6 +30,8 @@ import { confirm } from '../ui.ts';
 
 interface Plan {
   clients: { id: ClientId; label: string; files: string[] }[];
+  /** Os hooks do Cabeção (`install-hooks`) em cada cliente. */
+  hooks: { id: HookInstallClientId; label: string; path: string; events: string[] }[];
   skills: { dir: string; clients: string[]; files: number }[];
   schedule: { mechanism: string; files: string[] } | null;
   configDir: { path: string; remove: 'all' | 'skip'; why?: string } | null;
@@ -91,6 +96,12 @@ async function makePlan(ctx: CommandContext): Promise<Plan> {
       files: registration.files.filter((file) => file.state !== 'missing').map((file) => file.path),
     }))
     .filter((client) => client.files.length > 0);
+  const hooks: Plan['hooks'] = [];
+  for (const id of HOOK_INSTALL_CLIENTS) {
+    const target = HOOK_TARGETS[id];
+    const state = await readHookState(target, target.file(location), []);
+    if (state.events.length > 0) hooks.push({ id, label: target.label, path: state.path, events: [...state.events] });
+  }
   const registry = await readRegistry(config);
   const skills = registry.installs.map((install) => ({
     dir: install.dir,
@@ -101,6 +112,7 @@ async function makePlan(ctx: CommandContext): Promise<Plan> {
   const cache = cacheDir(dirContext(ctx));
   return {
     clients,
+    hooks,
     skills,
     schedule: status.registered ? { mechanism: status.mechanism ?? '?', files: status.files } : null,
     configDir: existsSync(config) ? { path: config, ...removable(config, brain) } : null,
@@ -119,14 +131,19 @@ function planText(plan: Plan, home: string, dryRun: boolean, agent = false): str
   ];
   const empty =
     plan.clients.length === 0 &&
+    plan.hooks.length === 0 &&
     plan.skills.length === 0 &&
     plan.schedule === null &&
     plan.configDir === null &&
     plan.cacheDir === null &&
     plan.llm === null;
-  if (empty) lines.push('  nada: o Cabeção não deixou registro, skill, agendamento, configuração nem cache aqui.');
+  if (empty)
+    lines.push('  nada: o Cabeção não deixou registro, hook, skill, agendamento, configuração nem cache aqui.');
   for (const client of plan.clients) {
     lines.push(`  registro do servidor MCP no ${client.label}: ${client.files.map(show).join(', ')}`);
+  }
+  for (const hooks of plan.hooks) {
+    lines.push(`  hooks do Cabeção no ${hooks.label}: ${show(hooks.path)} (só os do Cabeção; os seus ficam)`);
   }
   for (const skills of plan.skills) {
     lines.push(`  skills do Cabeção em ${show(skills.dir)} (${skills.clients.join(', ')}; só as que você não alterou)`);
@@ -202,6 +219,14 @@ export async function run(ctx: CommandContext): Promise<CommandResult> {
     for (const report of reports) {
       if (report.status === 'failed') problems.push(`${report.label}: ${report.error ?? 'falhou'}`);
       else if (report.status === 'removed') done.push(`registro removido do ${CLIENTS[report.client].label}`);
+    }
+  }
+  for (const hooks of plan.hooks) {
+    try {
+      const change = await applyHooks(HOOK_TARGETS[hooks.id], hooks.path, undefined);
+      if (change.status === 'removed') done.push(`hooks do Cabeção removidos do ${hooks.label}`);
+    } catch (error) {
+      problems.push(`hooks do ${hooks.label}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   const config = machineConfigDir(ctx);

@@ -42,6 +42,7 @@ const COMMANDS = [
   'ask',
   'llm',
   'install-skills',
+  'install-hooks',
   'uninstall',
 ];
 /** Palavras que seguem "cabecao" em prosa ("o cabecao precisa de..."), não comandos. */

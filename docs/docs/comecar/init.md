@@ -52,12 +52,12 @@ Teste agora:
 
 Opcional:
   cabecao install-skills  skills que ensinam Codex e Cursor a usar o cérebro
+  cabecao install-hooks   hooks que trazem o briefing e pedem para gravar o
+                          trabalho no Codex e no Cursor
   cabecao schedule on     sincroniza sozinho a cada 30 min, sem precisar do
                           "cabecao sync"
-  cabecao embeddings on   busca por significado, nesta máquina (baixa centenas
-                          de MB)
 
-Diagnóstico: 18 ok, 0 avisos, 0 falhas. Detalhes: cabecao doctor
+Diagnóstico: 19 ok, 0 avisos, 0 falhas. Detalhes: cabecao doctor
 
 Depois:
   - Em outra máquina, rode cabecao init git@github.com:voce/cerebro.git.
@@ -76,6 +76,7 @@ O `init` não pergunta nada (só a URL decide). No fim, ele lista até três pr�
 | Opcional | Aparece quando |
 | --- | --- |
 | `cabecao install-skills` | Há um agente que lê skills (Claude Code sem o plugin, Codex, Cursor, VS Code, Antigravity, Gemini CLI) e as skills do Cabeção ainda não estão nele. Veja [Usar o Cabeção com skills](../guias/skills.md) |
+| `cabecao install-hooks` | Há um cliente com hooks equivalentes aos do plugin do Claude Code (Codex, Cursor, Gemini CLI, ou o Claude Code sem o plugin) e os hooks do Cabeção ainda não estão nele. Veja [`install-hooks`](../referencia/cli.md#cabecao-install-hooks) |
 | `cabecao schedule on` | O cérebro tem remoto e o sync automático está desligado. Veja [Sync automático](../guias/sync-automatico.md) |
 | `cabecao embeddings on` | A busca por significado está desligada, ou o cérebro já usa uma e falta ligar nesta máquina (aí ele diz o modelo). Veja [Buscar](../guias/buscar.md) |
 | `cabecao obsidian setup` | O cérebro tem a pasta `.obsidian` e o setup ainda não rodou. Veja [Usar com o Obsidian](../guias/obsidian.md) |

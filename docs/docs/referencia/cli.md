@@ -182,31 +182,35 @@ Preferências do usuário:
 
 ## cabecao hook
 
-Os hooks de cobrança do [plugin do Claude Code](../guias/claude-code.md): o Cabeção cobra, quem grava é o agente. Não é para rodar à mão.
+Os hooks do [plugin do Claude Code](../guias/claude-code.md) e dos que o [`install-hooks`](#cabecao-install-hooks) instala nos outros clientes: o Cabeção cobra, quem grava é o agente. Não é para rodar à mão.
 
 ```text
-cabecao hook prompt|stop|tool|compact|subagent [--client <id>]
+cabecao hook start|prompt|stop|tool|compact|subagent|end [--client <id>]
 ```
 
 | Opção | O que faz |
 | --- | --- |
-| `--client <id>` | O cliente que chama o hook, que define o formato da entrada e da saída. Padrão: `claude-code` (o único por enquanto) |
+| `--client <id>` | O cliente que chama o hook, que define o formato da entrada e da saída: `claude-code` (padrão), `codex`, `cursor` ou `gemini` |
 
-Cada evento lê o JSON da sessão na entrada padrão, com teto de tamanho e campo a campo (o que não for válido é ignorado), e escreve na saída padrão exatamente o que o cliente espera:
+Cada evento lê o JSON da sessão na entrada padrão, com teto de tamanho e campo a campo (o que não for válido é ignorado), e escreve na saída padrão exatamente o que o cliente espera. A lógica de cada evento é uma só; o módulo de cada cliente só traduz a entrada e a saída. Um evento que o cliente não tem devolve a saída vazia sem fazer nada.
 
-| Evento | Hook do Claude Code | O que faz |
-| --- | --- | --- |
-| `prompt` | `UserPromptSubmit` | Busca por palavra-chave (sem embeddings, prazo de 2 s) com o texto do pedido, no escopo do projeto e no global, e põe até 5 trechos (2.500 caracteres) em `hookSpecificOutput.additionalContext`, no bloco de dados marcado. Nada para pedido com menos de 12 caracteres, para comando (`/...`) ou sem resultado; uma nota já posta na sessão (pelo briefing ou por outro pedido) não volta, e as regras ficam de fora (já vêm no briefing). O texto do pedido não é gravado em lugar nenhum. |
-| `tool` | `PostToolUse` (em segundo plano) | Acrescenta uma marca ao contador de ações da sessão. Lê só o começo da entrada (o id da sessão), nunca a entrada nem a saída da ferramenta, e não abre o banco. |
-| `stop` | `Stop` | O ponto de controle (veja abaixo). |
-| `compact` | `PreCompact` | Texto puro com as instruções para o resumo da compactação preservar o `session_handle`, a tarefa aberta da sessão e o que ainda não foi gravado. |
-| `subagent` | `SubagentStart` | Contexto curto (menos de 2 mil caracteres): as regras de uso resumidas, o `session_handle` e a tarefa da sessão pai, e que as descobertas voltam no relatório do subagente ou vão para o `work_save`. |
+| Evento | Claude Code | Codex | Gemini CLI | Cursor | O que faz |
+| --- | --- | --- | --- | --- | --- |
+| `start` | `SessionStart` | `SessionStart` | `SessionStart` | `sessionStart` | O briefing do início de sessão, o mesmo do [`recall --hook`](#cabecao-recall), e o estado da sessão. |
+| `prompt` | `UserPromptSubmit` | `UserPromptSubmit` | `BeforeAgent` | não tem | Busca por palavra-chave (sem embeddings, prazo de 2 s) com os termos significativos do pedido (sem as palavras vazias e as de conversa, em português e inglês), no escopo do projeto e no global, e põe até 3 trechos (2.500 caracteres) no bloco de dados marcado, só os que casam com pelo menos dois termos do pedido (um, quando o pedido tem um só): é melhor não pôr nada do que pôr ruído. Nada para pedido com menos de 12 caracteres, para comando (`/...`) ou sem resultado; uma nota já posta na sessão (pelo briefing ou por outro pedido) não volta, e as regras ficam de fora (já vêm no briefing). O texto do pedido não é gravado em lugar nenhum. |
+| `tool` | `PostToolUse` (em segundo plano) | `PostToolUse` (em segundo plano) | não instalado | não instalado | Acrescenta uma marca ao contador de ações da sessão. Lê só o começo da entrada (o id da sessão), nunca a entrada nem a saída da ferramenta, e não abre o banco. |
+| `stop` | `Stop` | `Stop` | `AfterAgent` | `stop` | O ponto de controle (veja abaixo). |
+| `compact` | `PreCompact` | não tem | não tem | não tem | Texto puro com as instruções para o resumo da compactação preservar o `session_handle`, a tarefa aberta da sessão e o que ainda não foi gravado. |
+| `subagent` | `SubagentStart` | `SubagentStart` | não tem | não tem | Contexto curto (menos de 2 mil caracteres): as regras de uso resumidas, o `session_handle` e a tarefa da sessão pai, e que as descobertas voltam no relatório do subagente ou vão para o `work_save`. |
+| `end` | `SessionEnd` | `SessionEnd` | `SessionEnd` | `sessionEnd` | Dispara o sync em segundo plano, o mesmo do [`sync --hook`](#cabecao-sync). |
 
-**O ponto de controle** (`stop`) decide se houve trabalho desde a última gravação: a impressão digital do repositório do projeto (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado, com prazo curto; o conteúdo nunca é lido) mudou, ou houve 20 ações. Se uma gravação desta sessão (`work_save`, `work_close` ou `handoff_save`, pelo `session_handle` do briefing) é mais nova que a linha de base, a linha de base anda e nada é cobrado. Havendo trabalho não gravado, devolve `{"decision":"block","reason":"..."}`: o Claude Code não para, e o agente recebe um texto curto com o `session_handle`, a tarefa ativa da sessão (ou o pedido de abrir uma com `work_start` no escopo do projeto), o pedido de `work_save` com estado, feito, próximo passo e descobertas e de `remember` do que for durável, e a saída: se não houve trabalho que precise continuar, ele encerra normalmente. Nunca cobra duas vezes o mesmo estado, nunca numa continuação de cobrança (`stop_hook_active`), nunca na pasta do próprio cérebro nem sem o estado da sessão. `CABECAO_HOOK_CHECKPOINT=off` desliga.
+O formato de cada cliente, e o que não tem equivalente nele, está em [`install-hooks`](#cabecao-install-hooks).
 
-**O estado da sessão** fica em `<cérebro>/.cabecao/sessions/`, fora do git: o `session_handle`, a pasta e o escopo do projeto, a linha de base do trabalho, a última cobrança, as notas já postas no contexto e o contador de ações (só de acréscimo). O `recall --hook` o cria quando recebe um `session_id`; os arquivos sem mudança há mais de 14 dias são apagados de passagem.
+**O ponto de controle** (`stop`) decide se houve trabalho desde a última gravação: a impressão digital do repositório do projeto (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado, com prazo curto; o conteúdo nunca é lido) mudou, ou houve 20 ações. Uma gravação mais nova que a linha de base faz a linha de base andar e nada é cobrado: a desta sessão (`work_save`, `work_close` ou `handoff_save` com o `session_handle` do briefing) ou a de uma tarefa do mesmo escopo da sessão com qualquer outro `session_handle` (`work_save` ou `work_close`; um agente que chama `recall` por conta própria recebe outro handle). Um `handoff_save` com outro handle não conta, porque não diz de que projeto é. Havendo trabalho não gravado, impede a parada uma vez (no Claude Code e no Codex, `{"decision":"block","reason":"..."}`; no Gemini CLI, `{"decision":"deny","reason":"..."}`; no Cursor, `{"followup_message":"..."}`, que vira o próximo pedido): o agente recebe um texto curto com o `session_handle`, a tarefa ativa da sessão (ou o pedido de abrir uma com `work_start` no escopo do projeto), o pedido de `work_save` com estado, feito, próximo passo e descobertas e de `remember` do que for durável, e a saída: se não houve trabalho que precise continuar, ele encerra normalmente. Nunca cobra duas vezes o mesmo estado, nunca numa continuação de cobrança (`stop_hook_active`; no Cursor, `loop_count` acima de 0 ou parada que não terminou normalmente), nunca na pasta do próprio cérebro nem sem o estado da sessão. `CABECAO_HOOK_CHECKPOINT=off` desliga.
 
-**Saída:** sempre `0`. Sem cérebro, com o banco ocupado, depois do prazo de cada evento (de 1 a 4 s), com entrada inválida ou em qualquer erro, a saída é a vazia (`{}`; no `compact`, nada) e o motivo vai para a saída de erro: uma sessão nunca quebra nem trava por causa de um hook.
+**O estado da sessão** fica em `<cérebro>/.cabecao/sessions/`, fora do git: o `session_handle`, a pasta e o escopo do projeto, a linha de base do trabalho, a última cobrança, as notas já postas no contexto e o contador de ações (só de acréscimo). O início de sessão o cria quando recebe o id da sessão (`session_id`; no Cursor, `conversation_id`); os arquivos sem mudança há mais de 14 dias são apagados de passagem.
+
+**Saída:** sempre `0`. Sem cérebro, com o banco ocupado, depois do prazo de cada evento (de 1 a 5 s), com entrada inválida ou em qualquer erro, a saída é a vazia do cliente (`{}`; no `compact` do Claude Code e no fim de sessão do Claude Code e do Codex, nada) e o motivo vai para a saída de erro: uma sessão nunca quebra nem trava por causa de um hook.
 
 ## cabecao doctor
 
@@ -220,7 +224,7 @@ cabecao doctor [--offline]
 | --- | --- |
 | `--offline` | Não consulta o remoto (nem a verificação de repositório público) |
 
-Verifica: a versão do Cabeção e como ele foi instalado (com o comando que o atualiza); Node.js e git; se a pasta é um cérebro e a versão do esquema; a configuração da máquina; a identidade do git; `commit.gpgsign`; o remoto (alcançável e com credencial que funciona sem terminal, com tempo limite curto) e, em HTTPS de provedor conhecido, se o repositório parece público; `.gitignore` e `.gitattributes`; o banco local; a busca por significado (quando ligada: runtime, modelo e trechos sem vetor); travas órfãs e operações interrompidas; conflitos pendentes; no Windows, o tamanho do caminho; o registro do servidor MCP nos clientes de IA (só lê os arquivos, não executa nada) e, quando instalado, o plugin do Claude Code; as skills do Cabeção; o sync agendado (só consulta o agendador quando o `cabecao schedule on` registrou algo); e o provedor de respostas do `ask`.
+Verifica: a versão do Cabeção e como ele foi instalado (com o comando que o atualiza); Node.js e git; se a pasta é um cérebro e a versão do esquema; a configuração da máquina; a identidade do git; `commit.gpgsign`; o remoto (alcançável e com credencial que funciona sem terminal, com tempo limite curto) e, em HTTPS de provedor conhecido, se o repositório parece público; `.gitignore` e `.gitattributes`; o banco local; a busca por significado (quando ligada: runtime, modelo e trechos sem vetor); travas órfãs e operações interrompidas; conflitos pendentes; no Windows, o tamanho do caminho; o registro do servidor MCP nos clientes de IA (só lê os arquivos, não executa nada) e, quando instalado, o plugin do Claude Code; as skills do Cabeção; os hooks do Cabeção por cliente (avisa do hook em dobro com o plugin e do que aponta para um Node ou um Cabeção que não existe mais); o sync agendado (só consulta o agendador quando o `cabecao schedule on` registrou algo); e o provedor de respostas do `ask`.
 
 ```text
 $ cabecao doctor --offline
@@ -248,10 +252,11 @@ aviso  Clientes MCP             4 de 4 clientes sem o registro deste cérebro
                                 - Gemini CLI: ~/.gemini/settings.json: não registrado
                                 Correção: Rode "cabecao install-client claude-code codex vscode gemini" e reinicie o cliente.
 ok     Skills do Cabeção        nenhuma instalada (opcional: "cabecao install-skills")
+ok     Hooks do Cabeção         nenhum instalado (opcional: "cabecao install-hooks")
 ok     Sync agendado            desligado (opcional: "cabecao schedule on" sincroniza sozinho a cada 30 min)
 ok     Respostas (ask)          opcional e desligado: nada sai da máquina ("cabecao llm on" ativa)
 
-18 ok, 1 aviso, 0 falhas.
+19 ok, 1 aviso, 0 falhas.
 ```
 
 Cada item sai como `ok`, `aviso` ou `falha`. Com `--json`, cada item tem `id`, `title`, `status`, `message` e, quando há, `fix` e `items`.
@@ -1165,9 +1170,74 @@ O que foi gravado fica anotado em `skills.json`, na pasta de configuração da m
 
 **Saída:** `0`; `1` com o `claude-desktop` (que não roda comandos de terminal: use o servidor MCP); `2` com um cliente desconhecido.
 
+## cabecao install-hooks
+
+Instala os hooks do Cabeção nos clientes de IA que têm hooks equivalentes aos do [plugin do Claude Code](../guias/claude-code.md): o briefing no início da sessão, a busca no cérebro a cada pedido, o ponto de controle antes de parar e o sync no fim. Onde o cliente não tem um evento, aquele pedaço não existe nele; continuam valendo as instruções do servidor MCP e as skills.
+
+```text
+cabecao install-hooks [cliente...] [--npx]
+cabecao install-hooks --all [--npx]
+cabecao install-hooks --print [cliente...]
+cabecao install-hooks --remove [cliente...] | --remove --all
+```
+
+| Opção | O que faz |
+| --- | --- |
+| `[cliente...]` | Um ou mais de: `claude-code`, `codex`, `cursor`, `gemini`. Sem nome, os detectados nesta máquina |
+| `--all` | Os detectados nesta máquina |
+| `--print` | Mostra, por cliente, o arquivo, as entradas que gravaria, o que fica de fora e o passo manual; não grava nada |
+| `--remove` | Tira só os hooks do Cabeção (os seus ficam); sem nome, de todos os clientes |
+| `--npx` | Grava `npx -y cabecao@<versão> hook ...` em vez do caminho direto para o Node e o Cabeção |
+
+| Cliente | Arquivo | Eventos | Fica de fora | Depois |
+| --- | --- | --- | --- | --- |
+| `claude-code` (sem o plugin) | `~/.claude/settings.json` (ou `CLAUDE_CONFIG_DIR`), chave `hooks` | `SessionStart`, `UserPromptSubmit`, `Stop`, `PostToolUse`, `PreCompact`, `SubagentStart`, `SessionEnd` | nada | Com o plugin do Cabeção ligado, o cliente é pulado: os hooks rodariam em dobro |
+| `codex` | `~/.codex/hooks.json` (ou `CODEX_HOME`) | `SessionStart`, `UserPromptSubmit`, `Stop`, `PostToolUse`, `SubagentStart`, `SessionEnd` | a compactação (o `PreCompact` ignora a saída; depois de compactar, o início de sessão reentrega a tarefa) | Confie nos hooks com `/hooks` no Codex: ele não roda hook novo ou alterado sem isso |
+| `gemini` | `~/.gemini/settings.json`, chave `hooks` (prazo em milissegundos) | `SessionStart`, `BeforeAgent`, `AfterAgent`, `SessionEnd` | o contador de ações (o `AfterTool` não é documentado como assíncrono), a compactação e o subagente | Sessão nova |
+| `cursor` | `~/.cursor/hooks.json` (`"version": 1`) | `sessionStart`, `stop`, `sessionEnd` | a busca a cada pedido (o `beforeSubmitPrompt` não injeta contexto), o contador de ações, a compactação e o subagente | Reinicie o Cursor. Há relatos de que o contexto do `sessionStart` não chega ao modelo |
+
+```text
+$ cabecao install-hooks
+Codex: hooks instalados em ~/.codex/hooks.json (SessionStart, UserPromptSubmit, Stop, PostToolUse, SubagentStart, SessionEnd)
+  não cobre: compactação: o PreCompact do Codex ignora a saída (depois de compactar, o início de sessão roda de novo e reentrega a tarefa)
+  falta você: No Codex, revise e confie nos hooks com /hooks: ele não roda um hook novo ou alterado sem isso (e de novo a cada atualização do Cabeção que mudar o comando).
+Cursor: hooks instalados em ~/.cursor/hooks.json (sessionStart, stop, sessionEnd)
+  não cobre: busca a cada pedido: o beforeSubmitPrompt do Cursor não injeta contexto
+  ...
+  falta você: Reinicie o Cursor.
+```
+
+Cada hook roda `cabecao hook <evento> --client <id> --brain <pasta>`, pelo Node e pelo arquivo do Cabeção quando a instalação é estável (o mesmo critério do [`install-client`](#cabecao-install-client)), ou pelo `npx` com a versão fixada. No Claude Code, sem shell (`command` e `args`); nos outros, numa linha para o shell do cliente, com aspas. No Codex, por exemplo:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/node /usr/local/lib/node_modules/cabecao/dist/cabecao.mjs hook stop --client codex --brain /Users/voce/cabecao",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Só as entradas do Cabeção são tocadas (as que rodam `cabecao ... hook <evento> --client <id>`): os seus hooks, os comentários e o resto do arquivo ficam, rodar de novo não duplica nada, e uma atualização troca as entradas do Cabeção no lugar. Na primeira alteração fica uma cópia do arquivo original ao lado, com o sufixo `.bak`. JSON inválido, `hooks` que não é um objeto ou arquivo somente leitura: nada é gravado naquele cliente, e os outros seguem. O [`doctor`](#cabecao-doctor) mostra o estado dos hooks por cliente e avisa do hook em dobro (plugin e `settings.json`) ou que aponta para um Node ou um Cabeção que não existe mais; o [`uninstall`](#cabecao-uninstall) tira os hooks junto.
+
+Os formatos foram conferidos contra a documentação oficial de cada cliente em 02/12/2026, não contra os clientes rodando. No Windows, o comando vai entre aspas duplas (e com `&` no Cursor, que roda pelo PowerShell); isso não foi conferido em nenhum cliente.
+
+Só o usuário roda este comando, num terminal: ele grava comandos que os clientes de IA rodam sozinhos.
+
+**Saída:** `0`; `1` com um cliente sem hooks (`claude-desktop`, `vscode`, `antigravity`) ou quando um arquivo não pôde ser editado; `2` com um cliente desconhecido; `4` sem terminal.
+
 ## cabecao uninstall
 
-Tira o Cabeção desta máquina: o registro do servidor MCP em todos os clientes, as skills que ele instalou, o sync agendado, a configuração e o cache. **Nunca o cérebro.**
+Tira o Cabeção desta máquina: o registro do servidor MCP em todos os clientes, os hooks do Cabeção (os seus ficam), as skills que ele instalou, o sync agendado, a configuração e o cache. **Nunca o cérebro.**
 
 ```text
 cabecao uninstall [--dry-run] [--keep-cache]

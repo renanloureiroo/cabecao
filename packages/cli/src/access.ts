@@ -81,6 +81,10 @@ export const COMMAND_ACCESS: Readonly<Record<string, AccessSpec>> = {
     why: '--dry-run só mostra; remover pede confirmação, que só o usuário dá no terminal (sem ela, recusa com o código 4)',
   },
   // só do humano no terminal
+  'install-hooks': {
+    access: 'human',
+    why: 'grava comandos que os clientes de IA rodam sozinhos a cada sessão (hooks); só o usuário decide instalá-los',
+  },
   embeddings: {
     access: 'human',
     why: 'instala o runtime, baixa modelo e muda o .cabecao.json; status só lê',

@@ -139,8 +139,8 @@ export function renderHookBriefing(output: RecallOutput, options: BriefingOption
 
 /** Teto do contexto do hook de pedido: bem menor que o do briefing, porque entra a cada pedido. */
 export const PROMPT_CONTEXT_MAX_CHARS = 2_500;
-/** Trechos no máximo, por pedido. */
-export const PROMPT_CONTEXT_MAX_ITEMS = 5;
+/** Trechos no máximo, por pedido (poucos e certeiros: é melhor não injetar nada do que injetar ruído). */
+export const PROMPT_CONTEXT_MAX_ITEMS = 3;
 
 export interface PromptContext {
   readonly text: string;

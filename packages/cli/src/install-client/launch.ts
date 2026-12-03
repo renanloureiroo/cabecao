@@ -47,11 +47,23 @@ export async function resolveLaunch(
   brain: string,
   forceNpx: boolean,
 ): Promise<Launch> {
-  const serverArgs = ['mcp', '--brain', brain];
+  return resolveCommand(io, ['mcp', '--brain', brain], forceNpx);
+}
+
+/**
+ * Como um cliente roda `cabecao <args...>`: pelo Node e pelo arquivo do bin, numa instalação estável, ou pelo `npx` com
+ * a versão fixada (rodando por `npx`/`dlx`, do código-fonte, ou com `forceNpx`). É o mesmo critério do registro do
+ * servidor (`resolveLaunch`), usado também pelos hooks (`install-hooks`).
+ */
+export async function resolveCommand(
+  io: Pick<CliIo, 'execPath' | 'binPath' | 'platform'>,
+  args: readonly string[],
+  forceNpx: boolean,
+): Promise<Launch> {
   const bin = forceNpx ? undefined : await stableBin(io.binPath);
-  if (bin !== undefined) return { command: io.execPath, args: [bin, ...serverArgs], via: 'node' };
+  if (bin !== undefined) return { command: io.execPath, args: [bin, ...args], via: 'node' };
   // a versão fixa: sem ela, o npx resolveria a etiqueta `latest` a cada sessão, que pode ser outra versão (ou mais velha)
-  const npx = ['npx', '-y', `cabecao@${VERSION}`, ...serverArgs];
+  const npx = ['npx', '-y', `cabecao@${VERSION}`, ...args];
   if (io.platform === 'win32') return { command: 'cmd', args: ['/c', ...npx], via: 'npx' };
   return { command: 'npx', args: npx.slice(1), via: 'npx' };
 }

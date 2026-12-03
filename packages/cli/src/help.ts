@@ -92,6 +92,12 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
     'cabecao install-skills --print',
     'cabecao install-skills --remove',
   ],
+  'install-hooks': [
+    'cabecao install-hooks',
+    'cabecao install-hooks codex cursor',
+    'cabecao install-hooks --print gemini',
+    'cabecao install-hooks --remove',
+  ],
   uninstall: ['cabecao uninstall --dry-run', 'cabecao uninstall'],
 };
 
@@ -108,6 +114,7 @@ export const GROUPS: readonly { readonly title: string; readonly commands: reado
       'doctor',
       'install-client',
       'install-skills',
+      'install-hooks',
       'schedule',
       'embeddings',
       'llm',

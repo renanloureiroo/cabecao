@@ -1,9 +1,11 @@
-// O plugin do Claude Code em `integrations/claude-code/` e o marketplace na raiz do repositório. O bundle da CLI e as
-// skills vão commitados dentro do plugin (o Claude Code instala clonando o repositório, sem passo de build) e são
-// refeitos SÓ no passo de versão (`pnpm version-packages`): o plugin corresponde à versão PUBLICADA, não ao código do
-// meio do desenvolvimento. Por isso este teste NÃO exige que o bundle bata com o código atual: confere que o que está
-// commitado é íntegro (cada arquivo bate com o `build.json`), é da versão declarada no `plugin.json`, e roda os hooks
-// com o bundle embutido, do jeito que o Claude Code roda.
+// O plugin do Claude Code em `integrations/claude-code/` e o marketplace na raiz do repositório. O bundle da CLI, as
+// skills, os hooks, o manifesto e o README vão commitados dentro do plugin (o Claude Code instala clonando o
+// repositório, sem passo de build) e são refeitos SÓ no passo de versão (`pnpm version-packages`), a partir das fontes
+// (`packages/cli/dist`, `integrations/skills/`, `integrations/claude-code-source/`): o plugin corresponde à versão
+// PUBLICADA, não ao código do meio do desenvolvimento. Por isso este teste NÃO exige que o plugin bata com o código
+// atual: confere que o que está commitado é íntegro (cada arquivo bate com o `build.json`), é da versão declarada no
+// `plugin.json`, que os hooks commitados só chamam comandos que o bundle commitado tem, e roda os hooks com o bundle
+// embutido, do jeito que o Claude Code roda. A fonte dos hooks (a próxima versão) é conferida contra o código atual.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -16,6 +18,8 @@ import { brainRepo, disposeSandbox, freshDir, TEST_TIMEOUT_MS } from './helpers.
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const PLUGIN = join(REPO, 'integrations', 'claude-code');
+/** A fonte do que descreve o plugin (hooks, manifesto, README), copiada para `PLUGIN` no passo de versão. */
+const SOURCE = join(REPO, 'integrations', 'claude-code-source');
 const SERVER = join(PLUGIN, 'server');
 /** `${CLAUDE_PLUGIN_ROOT}` e `${user_config.brain_dir}`, literais: o Claude Code é quem substitui. */
 const ROOT_VAR = ['$', '{CLAUDE_PLUGIN_ROOT}'].join('');
@@ -58,8 +62,8 @@ interface HookCommand {
   async?: boolean;
 }
 
-function hooksOf(event: string): HookCommand[] {
-  const hooks = readJson(join(PLUGIN, 'hooks', 'hooks.json')).hooks[event] as Array<{ hooks: HookCommand[] }>;
+function hooksOf(event: string, dir = SOURCE): HookCommand[] {
+  const hooks = readJson(join(dir, 'hooks', 'hooks.json')).hooks[event] as Array<{ hooks: HookCommand[] }>;
   return hooks.flatMap((entry) => entry.hooks);
 }
 
@@ -103,8 +107,17 @@ describe('manifestos do plugin e do marketplace', () => {
     });
   });
 
-  it('hooks: briefing no início, cobrança no meio, sync no fim, só o bundle embutido e nada de captura da conversa', () => {
-    const manifest = readJson(join(PLUGIN, 'hooks', 'hooks.json'));
+  it('a fonte do manifesto é a do plugin, com a mesma opção da pasta do cérebro', () => {
+    const source = readJson(join(SOURCE, '.claude-plugin', 'plugin.json'));
+    const published = readJson(join(PLUGIN, '.claude-plugin', 'plugin.json'));
+    expect(source.name).toBe(published.name);
+    expect(source.userConfig).toEqual(published.userConfig);
+    // o passo de versão só troca a linha da versão: ela tem de estar no formato que o script procura
+    expect(readFileSync(join(SOURCE, '.claude-plugin', 'plugin.json'), 'utf8')).toMatch(/^ {2}"version": "[^"]*",$/m);
+  });
+
+  it('fonte dos hooks: briefing no início, cobrança no meio, sync no fim, só o bundle embutido e nada de captura da conversa', () => {
+    const manifest = readJson(join(SOURCE, 'hooks', 'hooks.json'));
     expect(Object.keys(manifest.hooks).sort()).toEqual([
       'PostToolUse',
       'PreCompact',
@@ -148,6 +161,7 @@ describe('manifestos do plugin e do marketplace', () => {
       expect(COMMANDS.map((command) => command.name)).toContain(args[0]);
     }
     for (const file of [
+      readFileSync(join(SOURCE, 'hooks', 'hooks.json'), 'utf8'),
       readFileSync(join(PLUGIN, 'hooks', 'hooks.json'), 'utf8'),
       readFileSync(join(PLUGIN, '.mcp.json'), 'utf8'),
     ]) {
@@ -201,6 +215,14 @@ describe('bundle embutido no plugin', () => {
     }
     // a versão vai embutida em algum pedaço do bundle (o `--version` do teste abaixo confere que é a que ele mostra)
     expect(listed.some((name) => readFileSync(join(SERVER, name), 'utf8').includes(declared))).toBe(true);
+    // a fonte do plugin copiada no passo de versão (hooks, manifesto, README), a partir do build.json que a traz
+    for (const [rel, hash] of Object.entries((build.plugin ?? {}) as Record<string, string>)) {
+      const file = join(PLUGIN, ...rel.split('/'));
+      expect(existsSync(file), rel).toBe(true);
+      expect(createHash('sha256').update(readFileSync(file)).digest('hex'), `${rel} mudou desde o build.json`).toBe(
+        hash,
+      );
+    }
     // as skills copiadas no passo de versão (a partir de então, o build.json traz o hash de cada arquivo)
     for (const [rel, hash] of Object.entries((build.skills ?? {}) as Record<string, string>)) {
       const file = join(PLUGIN, 'skills', ...rel.split('/'));
@@ -208,6 +230,29 @@ describe('bundle embutido no plugin', () => {
       expect(createHash('sha256').update(readFileSync(file)).digest('hex'), `${rel} mudou desde o build.json`).toBe(
         hash,
       );
+    }
+  });
+
+  // O que protege quem instala o plugin a partir da `main` entre um PR e o passo de versão: um comando desconhecido sai
+  // com 2, e o código 2 bloqueia o pedido (UserPromptSubmit) e a parada (Stop) no Claude Code.
+  it('os hooks commitados só chamam comandos que o bundle commitado tem', { timeout: TEST_TIMEOUT_MS }, () => {
+    const manifest = readJson(join(PLUGIN, 'hooks', 'hooks.json'));
+    const bin = `${ROOT_VAR}/server/cabecao.mjs`;
+    const commands = new Set<string>();
+    for (const event of Object.keys(manifest.hooks)) {
+      for (const hook of hooksOf(event, PLUGIN)) {
+        expect(hook.command, event).toBe('node');
+        expect(hook.args?.[0], event).toBe(bin);
+        commands.add(hook.args?.[1] ?? '');
+      }
+    }
+    for (const command of commands) {
+      const help = spawnSync(process.execPath, [join(SERVER, 'cabecao.mjs'), command, '--help'], {
+        encoding: 'utf8',
+        timeout: 60_000,
+        windowsHide: true,
+      });
+      expect(help.status, `o bundle commitado não tem o comando "${command}"`).toBe(0);
     }
   });
 

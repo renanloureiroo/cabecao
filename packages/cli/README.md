@@ -33,7 +33,7 @@ O `init` não pergunta nada: cria o cérebro num repositório vazio, só baixa u
 | `cabecao schedule on\|off\|status` | Sync periódico pelo agendador do sistema |
 | `cabecao search "<pergunta>"` | Busca no cérebro, com `--as-of` para o passado |
 | `cabecao recall "<tarefa>"` | O briefing que o agente recebe no início de uma tarefa |
-| `cabecao hook <evento>` | Os hooks de cobrança do plugin do Claude Code: busca no pedido, ponto de controle antes de parar, compactação e subagente |
+| `cabecao hook <evento>` | Os hooks do plugin do Claude Code e do `install-hooks`: briefing, busca no pedido, ponto de controle antes de parar, compactação, subagente e sync no fim |
 | `cabecao read <nota>` | Lê uma nota, com a proveniência |
 | `cabecao remember` | Grava uma memória (a tool `remember`) |
 | `cabecao write <caminho>` | Cria, sobrescreve ou acrescenta a uma nota |
@@ -59,6 +59,7 @@ O `init` não pergunta nada: cria o cérebro num repositório vazio, só baixa u
 | `cabecao llm on\|off\|status\|test\|remove\|policy` | O provedor das respostas do `ask`: desligado por padrão; nada sai da máquina até você ativar |
 | `cabecao install-client <cliente>` | Registra o servidor MCP num cliente de IA |
 | `cabecao install-skills` | Instala as skills do Cabeção nos agentes (uso pela CLI, sem MCP) |
+| `cabecao install-hooks` | Instala os hooks do Cabeção (briefing, busca no pedido, ponto de controle) no Codex, no Cursor, no Gemini CLI e no Claude Code sem o plugin |
 | `cabecao uninstall` | Tira o Cabeção desta máquina; nunca o cérebro |
 | `cabecao mcp` | O servidor MCP por stdio, que os clientes iniciam |
 

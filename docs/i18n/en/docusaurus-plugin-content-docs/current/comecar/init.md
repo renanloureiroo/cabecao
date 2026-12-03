@@ -50,16 +50,14 @@ Teste agora:
   2. Numa conversa nova, pergunte: "como eu prefiro as respostas?"
   3. Ou confira aqui: cabecao search "respostas curtas"
 
-Opcional (rode quando quiser):
-  cabecao install-skills  ensina Codex e Cursor a usar o cérebro pela linha de
-                          comando (skills)
-  cabecao schedule on     sincroniza sozinho a cada 30 min; sem isso, o que o
-                          agente grava só vai às outras máquinas com
+Opcional:
+  cabecao install-skills  skills que ensinam Codex e Cursor a usar o cérebro
+  cabecao install-hooks   hooks que trazem o briefing e pedem para gravar o
+                          trabalho no Codex e no Cursor
+  cabecao schedule on     sincroniza sozinho a cada 30 min, sem precisar do
                           "cabecao sync"
-  cabecao embeddings on   busca por significado, que roda nesta máquina (baixa
-                          um runtime e um modelo: centenas de MB)
 
-Diagnóstico: 18 ok, 0 avisos, 0 falhas. Detalhes: cabecao doctor
+Diagnóstico: 19 ok, 0 avisos, 0 falhas. Detalhes: cabecao doctor
 
 Depois:
   - Em outra máquina, rode cabecao init git@github.com:voce/cerebro.git.
@@ -78,6 +76,7 @@ The "Teste agora" block is the fastest way to see Cabeção working: restart the
 | Optional | Shows up when |
 | --- | --- |
 | `cabecao install-skills` | There is an agent that reads skills (Claude Code without the plugin, Codex, Cursor, VS Code, Antigravity, Gemini CLI) and the Cabeção skills are not in it yet. See [Use Cabeção with skills](../guias/skills.md) |
+| `cabecao install-hooks` | There is a client with hooks equivalent to the Claude Code plugin's (Codex, Cursor, Gemini CLI, or Claude Code without the plugin) and Cabeção's hooks are not in it yet. See [`install-hooks`](../referencia/cli.md#cabecao-install-hooks) |
 | `cabecao schedule on` | The brain has a remote and automatic sync is off. See [Automatic sync](../guias/sync-automatico.md) |
 | `cabecao embeddings on` | Semantic search is off, or the brain already uses one and it still has to be turned on on this machine (then it names the model). See [Search](../guias/buscar.md) |
 | `cabecao obsidian setup` | The brain has the `.obsidian` folder and the setup has not run yet. See [Using it with Obsidian](../guias/obsidian.md) |

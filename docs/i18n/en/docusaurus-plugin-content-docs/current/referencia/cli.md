@@ -182,31 +182,35 @@ Preferências do usuário:
 
 ## cabecao hook
 
-The nudging hooks of the [Claude Code plugin](../guias/claude-code.md): Cabeção nudges, the agent does the saving. Not meant to be run by hand.
+The hooks of the [Claude Code plugin](../guias/claude-code.md) and of the ones [`install-hooks`](#cabecao-install-hooks) installs in the other clients: Cabeção nudges, the agent does the saving. Not meant to be run by hand.
 
 ```text
-cabecao hook prompt|stop|tool|compact|subagent [--client <id>]
+cabecao hook start|prompt|stop|tool|compact|subagent|end [--client <id>]
 ```
 
 | Option | What it does |
 | --- | --- |
-| `--client <id>` | The client calling the hook, which sets the input and output format. Default: `claude-code` (the only one for now) |
+| `--client <id>` | The client calling the hook, which sets the input and output format: `claude-code` (default), `codex`, `cursor` or `gemini` |
 
-Each event reads the session JSON from standard input, with a size cap and field by field (anything invalid is ignored), and writes to standard output exactly what the client expects:
+Each event reads the session JSON from standard input, with a size cap and field by field (anything invalid is ignored), and writes to standard output exactly what the client expects. Each event has a single logic; each client's module only translates the input and the output. An event the client does not have returns the empty output and does nothing.
 
-| Event | Claude Code hook | What it does |
-| --- | --- | --- |
-| `prompt` | `UserPromptSubmit` | Keyword search (no embeddings, 2 s deadline) with the prompt text, in the project scope and the global one, and puts up to 5 snippets (2,500 characters) in `hookSpecificOutput.additionalContext`, inside the marked data block. Nothing for a prompt under 12 characters, for a command (`/...`) or with no match; a note already put in the session (by the briefing or another prompt) does not come back, and rules are left out (they come in the briefing). The prompt text is not stored anywhere. |
-| `tool` | `PostToolUse` (in the background) | Appends a mark to the session's action counter. Reads only the start of the input (the session id), never the tool's input or output, and does not open the database. |
-| `stop` | `Stop` | The checkpoint (see below). |
-| `compact` | `PreCompact` | Plain text with instructions for the compaction summary to keep the `session_handle`, the session's open task and what has not been saved yet. |
-| `subagent` | `SubagentStart` | Short context (under 2,000 characters): the usage rules in brief, the parent session's `session_handle` and task, and that findings go back in the subagent's report or into `work_save`. |
+| Event | Claude Code | Codex | Gemini CLI | Cursor | What it does |
+| --- | --- | --- | --- | --- | --- |
+| `start` | `SessionStart` | `SessionStart` | `SessionStart` | `sessionStart` | The session-start briefing, the same as [`recall --hook`](#cabecao-recall), and the session state. |
+| `prompt` | `UserPromptSubmit` | `UserPromptSubmit` | `BeforeAgent` | none | Keyword search (no embeddings, 2 s deadline) with the meaningful terms of the prompt (without stopwords and chat words, in Portuguese and English), in the project scope and the global one, and puts up to 3 snippets (2,500 characters) in the marked data block, only the ones that match at least two terms of the prompt (one, when the prompt has a single one): nothing is better than noise. Nothing for a prompt under 12 characters, for a command (`/...`) or with no match; a note already put in the session (by the briefing or another prompt) does not come back, and rules are left out (they come in the briefing). The prompt text is not stored anywhere. |
+| `tool` | `PostToolUse` (in the background) | `PostToolUse` (in the background) | not installed | not installed | Appends a mark to the session's action counter. Reads only the start of the input (the session id), never the tool's input or output, and does not open the database. |
+| `stop` | `Stop` | `Stop` | `AfterAgent` | `stop` | The checkpoint (see below). |
+| `compact` | `PreCompact` | none | none | none | Plain text with instructions for the compaction summary to keep the `session_handle`, the session's open task and what has not been saved yet. |
+| `subagent` | `SubagentStart` | `SubagentStart` | none | none | Short context (under 2,000 characters): the usage rules in brief, the parent session's `session_handle` and task, and that findings go back in the subagent's report or into `work_save`. |
+| `end` | `SessionEnd` | `SessionEnd` | `SessionEnd` | `sessionEnd` | Starts the background sync, the same as [`sync --hook`](#cabecao-sync). |
 
-**The checkpoint** (`stop`) decides whether there was work since the last save: the fingerprint of the project repository (`HEAD`, `git status --porcelain` and the size and time of each listed file, with a short deadline; contents are never read) changed, or there were 20 actions. If a save from this session (`work_save`, `work_close` or `handoff_save`, under the briefing's `session_handle`) is newer than the baseline, the baseline moves and nothing is asked. With unsaved work, it returns `{"decision":"block","reason":"..."}`: Claude Code does not stop, and the agent gets a short text with the `session_handle`, the session's active task (or the request to open one with `work_start` in the project scope), the request for `work_save` with state, done, next step and findings and for `remember` of what is durable, and the way out: if there was no work that needs to continue, it just ends. It never asks twice for the same state, never on a hook-driven continuation (`stop_hook_active`), never in the brain's own folder and never without the session state. `CABECAO_HOOK_CHECKPOINT=off` turns it off.
+Each client's format, and what has no equivalent in it, is under [`install-hooks`](#cabecao-install-hooks).
 
-**The session state** lives in `<brain>/.cabecao/sessions/`, outside git: the `session_handle`, the project folder and scope, the work baseline, the last checkpoint, the notes already put in context and the action counter (append-only). `recall --hook` creates it when it gets a `session_id`; files unchanged for more than 14 days are removed along the way.
+**The checkpoint** (`stop`) decides whether there was work since the last save: the fingerprint of the project repository (`HEAD`, `git status --porcelain` and the size and time of each listed file, with a short deadline; contents are never read) changed, or there were 20 actions. A save newer than the baseline moves the baseline and nothing is asked: one from this session (`work_save`, `work_close` or `handoff_save` under the briefing's `session_handle`) or one of a task in the session's scope under any other `session_handle` (`work_save` or `work_close`; an agent that calls `recall` on its own gets another handle). A `handoff_save` under another handle does not count, because it does not say which project it is about. With unsaved work, it stops the agent from ending once (in Claude Code and Codex, `{"decision":"block","reason":"..."}`; in Gemini CLI, `{"decision":"deny","reason":"..."}`; in Cursor, `{"followup_message":"..."}`, which becomes the next prompt): the agent gets a short text with the `session_handle`, the session's active task (or the request to open one with `work_start` in the project scope), the request for `work_save` with state, done, next step and findings and for `remember` of what is durable, and the way out: if there was no work that needs to continue, it just ends. It never asks twice for the same state, never on a hook-driven continuation (`stop_hook_active`; in Cursor, `loop_count` above 0 or a stop that did not complete normally), never in the brain's own folder and never without the session state. `CABECAO_HOOK_CHECKPOINT=off` turns it off.
 
-**Exit:** always `0`. With no brain, a busy database, past each event's deadline (1 to 4 s), with invalid input or on any error, the output is the empty one (`{}`; nothing for `compact`) and the reason goes to standard error: a session never breaks or hangs because of a hook.
+**The session state** lives in `<brain>/.cabecao/sessions/`, outside git: the `session_handle`, the project folder and scope, the work baseline, the last checkpoint, the notes already put in context and the action counter (append-only). The session start creates it when it gets the session id (`session_id`; in Cursor, `conversation_id`); files unchanged for more than 14 days are removed along the way.
+
+**Exit:** always `0`. With no brain, a busy database, past each event's deadline (1 to 5 s), with invalid input or on any error, the output is the client's empty one (`{}`; nothing for Claude Code's `compact` and for the session end in Claude Code and Codex) and the reason goes to standard error: a session never breaks or hangs because of a hook.
 
 ## cabecao doctor
 
@@ -220,7 +224,7 @@ cabecao doctor [--offline]
 | --- | --- |
 | `--offline` | Does not contact the remote (nor run the public repository check) |
 
-It checks: the Cabeção version and how it was installed (with the command that updates it); Node.js and git; whether the folder is a brain and the schema version; the machine configuration; the git identity; `commit.gpgsign`; the remote (reachable, and with credentials that work without a terminal, with a short timeout) and, for HTTPS on a known provider, whether the repository looks public; `.gitignore` and `.gitattributes`; the local database; semantic search (when on: runtime, model, and chunks without a vector); orphaned locks and interrupted operations; pending conflicts; on Windows, the path length; the MCP server registration in the AI clients (it only reads the files, it does not run anything) and, when installed, the Claude Code plugin; the Cabeção skills; the scheduled sync (it only queries the scheduler when `cabecao schedule on` registered something); and the `ask` answer provider.
+It checks: the Cabeção version and how it was installed (with the command that updates it); Node.js and git; whether the folder is a brain and the schema version; the machine configuration; the git identity; `commit.gpgsign`; the remote (reachable, and with credentials that work without a terminal, with a short timeout) and, for HTTPS on a known provider, whether the repository looks public; `.gitignore` and `.gitattributes`; the local database; semantic search (when on: runtime, model, and chunks without a vector); orphaned locks and interrupted operations; pending conflicts; on Windows, the path length; the MCP server registration in the AI clients (it only reads the files, it does not run anything) and, when installed, the Claude Code plugin; the Cabeção skills; Cabeção's hooks per client (it warns about a hook running twice with the plugin and about one pointing to a Node or a Cabeção that no longer exists); the scheduled sync (it only queries the scheduler when `cabecao schedule on` registered something); and the `ask` answer provider.
 
 ```text
 $ cabecao doctor --offline
@@ -248,10 +252,11 @@ aviso  Clientes MCP             4 de 4 clientes sem o registro deste cérebro
                                 - Gemini CLI: ~/.gemini/settings.json: não registrado
                                 Correção: Rode "cabecao install-client claude-code codex vscode gemini" e reinicie o cliente.
 ok     Skills do Cabeção        nenhuma instalada (opcional: "cabecao install-skills")
+ok     Hooks do Cabeção         nenhum instalado (opcional: "cabecao install-hooks")
 ok     Sync agendado            desligado (opcional: "cabecao schedule on" sincroniza sozinho a cada 30 min)
 ok     Respostas (ask)          opcional e desligado: nada sai da máquina ("cabecao llm on" ativa)
 
-18 ok, 1 aviso, 0 falhas.
+19 ok, 1 aviso, 0 falhas.
 ```
 
 Each item comes out as `ok`, `aviso` (warning), or `falha` (failure). With `--json`, each item has `id`, `title`, `status`, `message` and, when present, `fix` and `items`.
@@ -1165,9 +1170,74 @@ What was written is recorded in `skills.json`, in the machine's configuration fo
 
 **Exit:** `0`; `1` with `claude-desktop` (which does not run terminal commands: use the MCP server); `2` with an unknown client.
 
+## cabecao install-hooks
+
+Installs Cabeção's hooks in the AI clients that have hooks equivalent to the [Claude Code plugin](../guias/claude-code.md)'s: the briefing at session start, the brain search on each prompt, the checkpoint before stopping and the sync at the end. Where the client lacks an event, that piece does not exist there; the MCP server instructions and the skills still apply.
+
+```text
+cabecao install-hooks [cliente...] [--npx]
+cabecao install-hooks --all [--npx]
+cabecao install-hooks --print [cliente...]
+cabecao install-hooks --remove [cliente...] | --remove --all
+```
+
+| Option | What it does |
+| --- | --- |
+| `[cliente...]` | One or more of: `claude-code`, `codex`, `cursor`, `gemini`. Without a name, the ones detected on this machine |
+| `--all` | The ones detected on this machine |
+| `--print` | Shows, per client, the file, the entries it would write, what is left out and the manual step; does not write anything |
+| `--remove` | Removes only Cabeção's hooks (yours stay); without a name, from every client |
+| `--npx` | Writes `npx -y cabecao@<version> hook ...` instead of the direct path to Node and Cabeção |
+
+| Client | File | Events | Left out | Afterwards |
+| --- | --- | --- | --- | --- |
+| `claude-code` (without the plugin) | `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`), `hooks` key | `SessionStart`, `UserPromptSubmit`, `Stop`, `PostToolUse`, `PreCompact`, `SubagentStart`, `SessionEnd` | nothing | With Cabeção's plugin on, the client is skipped: the hooks would run twice |
+| `codex` | `~/.codex/hooks.json` (or `CODEX_HOME`) | `SessionStart`, `UserPromptSubmit`, `Stop`, `PostToolUse`, `SubagentStart`, `SessionEnd` | compaction (`PreCompact` ignores the output; after compacting, the session start delivers the task again) | Trust the hooks with `/hooks` in Codex: it does not run a new or changed hook without that |
+| `gemini` | `~/.gemini/settings.json`, `hooks` key (timeout in milliseconds) | `SessionStart`, `BeforeAgent`, `AfterAgent`, `SessionEnd` | the action counter (`AfterTool` is not documented as asynchronous), compaction and subagents | A new session |
+| `cursor` | `~/.cursor/hooks.json` (`"version": 1`) | `sessionStart`, `stop`, `sessionEnd` | the search on each prompt (`beforeSubmitPrompt` does not inject context), the action counter, compaction and subagents | Restart Cursor. There are reports that the `sessionStart` context does not reach the model |
+
+```text
+$ cabecao install-hooks
+Codex: hooks instalados em ~/.codex/hooks.json (SessionStart, UserPromptSubmit, Stop, PostToolUse, SubagentStart, SessionEnd)
+  não cobre: compactação: o PreCompact do Codex ignora a saída (depois de compactar, o início de sessão roda de novo e reentrega a tarefa)
+  falta você: No Codex, revise e confie nos hooks com /hooks: ele não roda um hook novo ou alterado sem isso (e de novo a cada atualização do Cabeção que mudar o comando).
+Cursor: hooks instalados em ~/.cursor/hooks.json (sessionStart, stop, sessionEnd)
+  não cobre: busca a cada pedido: o beforeSubmitPrompt do Cursor não injeta contexto
+  ...
+  falta você: Reinicie o Cursor.
+```
+
+Each hook runs `cabecao hook <event> --client <id> --brain <folder>`, through Node and Cabeção's file when the install is stable (the same rule as [`install-client`](#cabecao-install-client)), or through `npx` with the version pinned. In Claude Code, without a shell (`command` and `args`); in the others, as one line for the client's shell, quoted. In Codex, for example:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/node /usr/local/lib/node_modules/cabecao/dist/cabecao.mjs hook stop --client codex --brain /Users/voce/cabecao",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Only Cabeção's entries are touched (the ones that run `cabecao ... hook <event> --client <id>`): your hooks, the comments and the rest of the file stay, running it again duplicates nothing, and an update replaces Cabeção's entries in place. On the first change, a copy of the original file is kept next to it, with the `.bak` suffix. Invalid JSON, `hooks` that is not an object or a read-only file: nothing is written for that client, and the others go on. [`doctor`](#cabecao-doctor) shows the hooks state per client and warns about a hook running twice (plugin and `settings.json`) or pointing to a Node or a Cabeção that no longer exists; [`uninstall`](#cabecao-uninstall) removes the hooks too.
+
+The formats were checked against each client's official documentation on 2026-12-02, not against the clients running. On Windows, the command is double-quoted (with `&` in Cursor, which runs it through PowerShell); this was not checked in any client.
+
+Only the user runs this command, in a terminal: it writes commands the AI clients run on their own.
+
+**Exit:** `0`; `1` with a client without hooks (`claude-desktop`, `vscode`, `antigravity`) or when a file could not be edited; `2` with an unknown client; `4` without a terminal.
+
 ## cabecao uninstall
 
-Removes Cabeção from this machine: the MCP server registration in every client, the skills it installed, the scheduled sync, the configuration, and the cache. **Never the brain.**
+Removes Cabeção from this machine: the MCP server registration in every client, Cabeção's hooks (yours stay), the skills it installed, the scheduled sync, the configuration, and the cache. **Never the brain.**
 
 ```text
 cabecao uninstall [--dry-run] [--keep-cache]

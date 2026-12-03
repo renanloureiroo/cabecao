@@ -1,5 +1,5 @@
 {
-  "description": "Cabeção: briefing do cérebro no início da sessão, busca no cérebro a cada pedido, ponto de controle que pede para gravar o trabalho antes de parar, instruções para a compactação, contexto para subagentes e sync em segundo plano no fim. O hook de pedido usa o texto do pedido só para buscar no cérebro e não o grava; nenhum hook lê a transcrição da conversa nem as entradas e saídas das ferramentas.",
+  "description": "Cabeção: briefing do cérebro no início da sessão e sync em segundo plano no fim. Nenhum hook lê ou grava a conversa.",
   "hooks": {
     "SessionStart": [
       {
@@ -9,67 +9,6 @@
             "command": "node",
             "args": ["${CLAUDE_PLUGIN_ROOT}/server/cabecao.mjs", "recall", "--hook"],
             "timeout": 15
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/server/cabecao.mjs", "hook", "prompt"],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/server/cabecao.mjs", "hook", "tool"],
-            "timeout": 5,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/server/cabecao.mjs", "hook", "stop"],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/server/cabecao.mjs", "hook", "compact"],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "SubagentStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/server/cabecao.mjs", "hook", "subagent"],
-            "timeout": 5
           }
         ]
       }

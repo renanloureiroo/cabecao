@@ -1,10 +1,16 @@
-// `cabecao hook <evento> [--client <id>]`: os hooks de cobrança do cliente de IA (o Claude Code, pelo plugin).
+// `cabecao hook <evento> [--client <id>]`: os hooks do cliente de IA (o Claude Code pelo plugin ou pelo `install-hooks`,
+// e o Codex, o Cursor e o Gemini CLI pelo `install-hooks`). O módulo de cada cliente (`hook/clients/`) só traduz a
+// entrada e a saída; a lógica de cada evento é uma só.
 //
+// - `start` (início de sessão): o briefing do cérebro, o mesmo do `recall --hook`;
 // - `prompt` (pedido do usuário): as notas que casam com o pedido, por palavra-chave, no bloco de dados;
 // - `tool` (depois de cada ação, em segundo plano): uma marca no contador de ações da sessão;
 // - `stop` (fim de uma resposta): o ponto de controle, que impede a parada uma vez quando houve trabalho não gravado;
 // - `compact` (antes da compactação): instruções para o resumo preservar o `session_handle` e a tarefa;
-// - `subagent` (início de um subagente): as regras resumidas e a sessão pai.
+// - `subagent` (início de um subagente): as regras resumidas e a sessão pai;
+// - `end` (fim de sessão): dispara o sync em segundo plano, o mesmo do `sync --hook`.
+//
+// Um evento que o cliente não tem (`events` do módulo dele) devolve a saída vazia sem fazer nada.
 //
 // Todo hook: entrada não confiável (tamanho limitado, campo a campo), prazo próprio curto, SEMPRE sai com 0 e, em
 // qualquer problema (sem cérebro, banco ocupado, erro, prazo), escreve a saída vazia do cliente e o motivo no stderr.
@@ -24,11 +30,13 @@ import type { CommandContext, CommandResult } from '../types.ts';
 
 /** Prazo de cada evento, do começo ao fim (o do plugin, em `hooks.json`, é maior: é a rede de segurança). */
 export const HOOK_DEADLINES_MS: Readonly<Record<HookEvent, number>> = {
+  start: 5_000,
   prompt: 2_000,
   tool: 1_000,
   stop: 4_000,
   compact: 2_000,
   subagent: 2_000,
+  end: 2_000,
 };
 
 /** Do stdin do hook de ação, só o começo: o id da sessão vem antes da entrada e da saída da ferramenta. */
@@ -89,12 +97,18 @@ async function decide(
   event: HookEvent,
   deps: HookCommandDeps,
 ): Promise<HookOutcome> {
+  // evento que o cliente não tem: nada a fazer
+  if (client.events[event] === undefined) return { kind: 'none' };
   if (event === 'tool') return toolHook(ctx, client);
   const input = await readEventInput(ctx, client, event);
   // pedido que não vale busca: sai antes de carregar o núcleo
   if (event === 'prompt' && searchablePrompt(input.prompt) === null) return { kind: 'none' };
   const events = await import('../hook/events.ts');
   switch (event) {
+    case 'start':
+      return events.startHook(ctx, client, input, deps);
+    case 'end':
+      return events.endHook(ctx, client, input);
     case 'prompt':
       return events.promptHook(ctx, client, input, deps);
     case 'stop':
