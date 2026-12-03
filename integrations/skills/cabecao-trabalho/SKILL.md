@@ -5,7 +5,7 @@ description: Guarda no Cabeção (o segundo cérebro do usuário, em Markdown e 
 
 # Cabeção: a área de trabalho de uma tarefa
 
-A área de trabalho (`work/<projeto>/<tarefa>/`) guarda o trabalho em andamento: a nota da tarefa (objetivo, estado, próximo passo, plano, descobertas, decisões, armadilhas e um diário) e a pasta `files/`, com arquivos temporários de qualquer tipo. Tudo vai para o git do cérebro e chega às outras máquinas no `sync`. É para o que ainda está em curso; o que vale depois da tarefa vai para a memória durável com `remember` (skill cabecao-lembrar).
+A área de trabalho (`work/<projeto>/<tarefa>/`) guarda o trabalho em andamento: a nota da tarefa (objetivo, estado, próximo passo, plano, descobertas, decisões, armadilhas e um diário) e a pasta `files/`, com os arquivos temporários. A nota e os arquivos de texto e de mídia vão para o git do cérebro e chegam às outras máquinas no `sync`. É para o que ainda está em curso; o que vale depois da tarefa vai para a memória durável com `remember` (skill cabecao-lembrar).
 
 ## Como chamar
 
@@ -41,7 +41,7 @@ EOF
 ```
 
 - `state` substitui o Estado; `next` e `plan` substituem as listas; `done` vira linha do Diário; `findings`, `decisions` e `gotchas` acrescentam. Escreva para quem não viu esta conversa: arquivo, comando, nome do teste.
-- Os arquivos de `files/` que mudaram vão no mesmo commit. Arquivo acima de 5 MiB ou com possível segredo fica só nesta máquina e sai em `data.files_skipped`: avise o usuário.
+- Os arquivos de `files/` que mudaram vão no mesmo commit. Arquivo acima de 5 MiB, com possível segredo ou binário que não é mídia (compactado, PDF, executável) fica fora do commit e sai em `data.files_skipped`, com o motivo: avise o usuário.
 - Grave a cada avanço relevante, não só no fim: se a sessão cair, o que foi gravado sobrevive. Sem mudança, `data.changed` é `false` e nada é commitado.
 
 ## Fechar a tarefa: work close

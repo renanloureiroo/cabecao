@@ -206,7 +206,7 @@ Cada evento lê o JSON da sessão na entrada padrão, com teto de tamanho e camp
 
 O formato de cada cliente, e o que não tem equivalente nele, está em [`install-hooks`](#cabecao-install-hooks).
 
-**O ponto de controle** (`stop`) decide se houve trabalho desde a última gravação: a impressão digital do repositório do projeto (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado, com prazo curto; o conteúdo nunca é lido) mudou, ou houve 20 ações. Uma gravação mais nova que a linha de base faz a linha de base andar e nada é cobrado: a desta sessão (`work_save`, `work_close` ou `handoff_save` com o `session_handle` do briefing) ou a de uma tarefa do mesmo escopo da sessão com qualquer outro `session_handle` (`work_save` ou `work_close`; um agente que chama `recall` por conta própria recebe outro handle). Um `handoff_save` com outro handle não conta, porque não diz de que projeto é. Havendo trabalho não gravado, impede a parada uma vez (no Claude Code e no Codex, `{"decision":"block","reason":"..."}`; no Gemini CLI, `{"decision":"deny","reason":"..."}`; no Cursor, `{"followup_message":"..."}`, que vira o próximo pedido): o agente recebe um texto curto com o `session_handle`, a tarefa ativa da sessão (ou o pedido de abrir uma com `work_start` no escopo do projeto), o pedido de `work_save` com estado, feito, próximo passo e descobertas e de `remember` do que for durável, e a saída: se não houve trabalho que precise continuar, ele encerra normalmente. Nunca cobra duas vezes o mesmo estado, nunca numa continuação de cobrança (`stop_hook_active`; no Cursor, `loop_count` acima de 0 ou parada que não terminou normalmente), nunca na pasta do próprio cérebro nem sem o estado da sessão. `CABECAO_HOOK_CHECKPOINT=off` desliga.
+**O ponto de controle** (`stop`) decide se houve trabalho desde a última gravação: a impressão digital do repositório do projeto (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado, com prazo curto; o conteúdo nunca é lido) mudou, ou houve 20 ações. No Claude Code e no Codex, que contam as ações, a mudança nos arquivos só conta se houve pelo menos uma ação do agente desde a linha de base (ou desde a última cobrança): um log ou um build que muda sozinho não cobra. No Gemini CLI e no Cursor, que não contam ações, a mudança nos arquivos basta. Uma gravação mais nova que a linha de base faz a linha de base andar e nada é cobrado: a desta sessão (`work_save`, `work_close` ou `handoff_save` com o `session_handle` do briefing) ou a de uma tarefa do mesmo escopo da sessão com qualquer outro `session_handle` (`work_save` ou `work_close`; um agente que chama `recall` por conta própria recebe outro handle). Um `handoff_save` com outro handle não conta, porque não diz de que projeto é. Havendo trabalho não gravado, impede a parada uma vez (no Claude Code e no Codex, `{"decision":"block","reason":"..."}`; no Gemini CLI, `{"decision":"deny","reason":"..."}`; no Cursor, `{"followup_message":"..."}`, que vira o próximo pedido): o agente recebe um texto curto com o `session_handle`, a tarefa ativa da sessão (ou o pedido de abrir uma com `work_start` no escopo do projeto), o pedido de `work_save` com estado, feito, próximo passo e descobertas e de `remember` do que for durável, e a saída: se não houve trabalho que precise continuar, ele encerra normalmente. Nunca cobra duas vezes o mesmo estado, nunca numa continuação de cobrança (`stop_hook_active`; no Cursor, `loop_count` acima de 0 ou parada que não terminou normalmente), nunca na pasta do próprio cérebro nem sem o estado da sessão. `CABECAO_HOOK_CHECKPOINT=off` desliga.
 
 **O estado da sessão** fica em `<cérebro>/.cabecao/sessions/`, fora do git: o `session_handle`, a pasta e o escopo do projeto, a linha de base do trabalho, a última cobrança, as notas já postas no contexto e o contador de ações (só de acréscimo). O início de sessão o cria quando recebe o id da sessão (`session_id`; no Cursor, `conversation_id`); os arquivos sem mudança há mais de 14 dias são apagados de passagem.
 
@@ -224,7 +224,7 @@ cabecao doctor [--offline]
 | --- | --- |
 | `--offline` | Não consulta o remoto (nem a verificação de repositório público) |
 
-Verifica: a versão do Cabeção e como ele foi instalado (com o comando que o atualiza); Node.js e git; se a pasta é um cérebro e a versão do esquema; a configuração da máquina; a identidade do git; `commit.gpgsign`; o remoto (alcançável e com credencial que funciona sem terminal, com tempo limite curto) e, em HTTPS de provedor conhecido, se o repositório parece público; `.gitignore` e `.gitattributes`; o banco local; a busca por significado (quando ligada: runtime, modelo e trechos sem vetor); travas órfãs e operações interrompidas; conflitos pendentes; no Windows, o tamanho do caminho; o registro do servidor MCP nos clientes de IA (só lê os arquivos, não executa nada) e, quando instalado, o plugin do Claude Code; as skills do Cabeção; os hooks do Cabeção por cliente (avisa do hook em dobro com o plugin e do que aponta para um Node ou um Cabeção que não existe mais); o sync agendado (só consulta o agendador quando o `cabecao schedule on` registrou algo); e o provedor de respostas do `ask`.
+Verifica: a versão do Cabeção e como ele foi instalado (com o comando que o atualiza); Node.js e git; se a pasta é um cérebro e a versão do esquema; a configuração da máquina; a identidade do git; `commit.gpgsign`; o remoto (alcançável e com credencial que funciona sem terminal, com tempo limite curto) e, em HTTPS de provedor conhecido, se o repositório parece público; `.gitignore` e `.gitattributes`; o banco local; a busca por significado (quando ligada: runtime, modelo e trechos sem vetor); travas órfãs e operações interrompidas; conflitos pendentes; no Windows, o tamanho do caminho; o registro do servidor MCP nos clientes de IA (só lê os arquivos, não executa nada) e, quando instalado, o plugin do Claude Code; as skills do Cabeção; os hooks do Cabeção por cliente (avisa do hook em dobro com o plugin, do que aponta para um Node ou um Cabeção que não existe mais e do que roda uma CLI do Cabeção mais antiga que os hooks, que não aceita `hook --client <id>`); o sync agendado (só consulta o agendador quando o `cabecao schedule on` registrou algo); e o provedor de respostas do `ask`.
 
 ```text
 $ cabecao doctor --offline
@@ -282,7 +282,7 @@ cabecao sync --hook
 
 Põe num commit o que foi editado fora do Cabeção, recebe o que veio do remoto, integra sem descartar nada (a mesma nota editada nos dois lados gera uma cópia `nota.conflict-<máquina>-<data>.md` ao lado) e envia. Antes de commitar e de enviar, procura segredos: se achar, bloqueia e mostra arquivo, linha e regra, nunca o valor.
 
-Antes de sincronizar, apaga da árvore a pasta `files/` das tarefas da área de trabalho fechadas há mais de 30 dias (como [`cabecao work prune`](#cabecao-work)), num commit que o próprio sync envia; os arquivos continuam no histórico do git. É por melhor esforço: um erro nessa limpeza vira um aviso na saída de erro e o sync segue. Um arquivo temporário de tarefa (em `work/<projeto>/<tarefa>/files/`) que nunca foi para o git e passa de 5 MiB ou tem possível segredo não bloqueia o sync: fica fora do commit, só nesta máquina, vai para o `.git/info/exclude` e aparece na saída. Isso vale em todos os modos (`--detach`, `--hook` e o agendado, que rodam `cabecao sync --log`).
+Antes de sincronizar, apaga da árvore a pasta `files/` das tarefas da área de trabalho fechadas há mais de 30 dias (como [`cabecao work prune`](#cabecao-work)), num commit que o próprio sync envia; os arquivos continuam no histórico do git. É por melhor esforço: um erro nessa limpeza vira um aviso na saída de erro e o sync segue. Um arquivo temporário de tarefa (em `work/<projeto>/<tarefa>/files/`) que nunca foi para o git e não passa na guarda da [área de trabalho](../guias/area-de-trabalho.md#arquivos-temporários) (caractere de controle no nome, nome de arquivo de instrução de cliente de IA, mais de 5 MiB, binário que não é mídia, possível segredo) não bloqueia o sync: fica fora do commit, só nesta máquina, vai para o bloco do Cabeção no `.git/info/exclude` e aparece na saída, com o motivo. Isso vale em todos os modos (`--detach`, `--hook` e o agendado, que rodam `cabecao sync --log`).
 
 ```text
 $ cabecao sync
@@ -299,7 +299,7 @@ Recebidos: 0 commits · enviados: 4 · criados neste sync: 0
 Área de trabalho: arquivos de 1 tarefa fechada há mais de 30 dias apagados da árvore (continuam no histórico do git):
   work/_archive/atlas/migrar-o-rastreio/files (2 arquivos)
 Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):
-  work/atlas/relatorio/files/dump.sql: grande demais (13002342 bytes; o limite é 5242880 por arquivo)
+  work/atlas/relatorio/files/dump.sql: grande demais (12,4 MB; o limite é 5,0 MB por arquivo)
 ```
 
 `--detach` volta em milissegundos e deixa `cabecao sync --log` rodando num processo destacado, que continua depois que o terminal (ou o Claude Code) fecha:
@@ -1022,7 +1022,7 @@ Grava o handoff (o próximo `recall` o entrega) e, se houve trabalho, o episódi
 
 ## cabecao work
 
-A área de trabalho: o trabalho em andamento de uma tarefa, entre sessões e entre agentes, em `work/<projeto>/<tarefa>/` (a nota da tarefa, `type: task`, e a pasta `files/`, com arquivos temporários de qualquer tipo, que vão para o git). `start`, `save` e `close` são as tools [`work_start`, `work_save` e `work_close`](./mcp.md#work_start), com os mesmos campos e limites.
+A área de trabalho: o trabalho em andamento de uma tarefa, entre sessões e entre agentes, em `work/<projeto>/<tarefa>/` (a nota da tarefa, `type: task`, e a pasta `files/`, com arquivos temporários que vão para o git: texto e mídia, sem segredo e até 5 MiB cada). `start`, `save` e `close` são as tools [`work_start`, `work_save` e `work_close`](./mcp.md#work_start), com os mesmos campos e limites.
 
 ```text
 cabecao work start --session <id> --scope <escopo> [--task <tarefa>] [--title <título>] [--goal <texto>] [--branch <b>] [--ticket <t>]
@@ -1050,10 +1050,10 @@ cabecao work start|save|close --json-input < entrada.json
 | `--json-input` | `start`, `save`, `close` | Lê da entrada padrão um JSON com os campos da tool (é o jeito de mandar `files`) |
 
 - **`start`** retoma a tarefa aberta que casa com `--task`, senão com `--ticket`, senão com `--branch`, sem gravar nada; sem nenhuma que case, cria com `--title` (num commit); sem `--title`, mostra as abertas do escopo para escolher. Mostra a nota inteira (como dado) e a pasta dos arquivos temporários.
-- **`save`** é o ponto de controle, num commit: a nota e os arquivos de `files/` que mudaram no disco. Um arquivo acima de 5 MiB, com possível segredo ou com nome de arquivo de instrução de cliente de IA fica fora do commit, só nesta máquina. Sem mudança nenhuma, não commita.
+- **`save`** é o ponto de controle, num commit: a nota e os arquivos de `files/` que mudaram no disco. Um arquivo que não passa na guarda (caractere de controle no nome, nome de arquivo de instrução de cliente de IA, acima de 5 MiB, binário que não é mídia, possível segredo, ou, num arquivo enviado em `files`, um nome que uma regra sua do git ignora) fica fora do commit e aparece em "Fora do commit:", com o motivo e o que aconteceu com ele: só no disco desta máquina, ou não gravado (um `files` recusado num caminho que já está no git fica com a versão anterior). Os motivos estão na [área de trabalho](../guias/area-de-trabalho.md#arquivos-temporários). Sem mudança nenhuma, não commita.
 - **`close`** aplica o estado final e move a pasta para `work/_archive/`: a tarefa sai do `recall` e da busca, e `cabecao undo --op <id>` a traz de volta. Mostra as descobertas, decisões e armadilhas, para gravar com `remember` o que for durável.
 - **`list`** mostra as tarefas, as mais recentes primeiro. Só lê.
-- **`prune`** apaga da árvore a pasta `files/` das tarefas fechadas há mais de 30 dias, num commit (os arquivos continuam no histórico do git). O `cabecao sync` faz isso sozinho antes de sincronizar.
+- **`prune`** apaga da árvore a pasta `files/` das tarefas fechadas há mais de 30 dias, num commit (os arquivos continuam no histórico do git). Vai tarefa por tarefa: a que não dá para limpar com segurança (link simbólico no caminho, nota ilegível) é pulada e listada em "Puladas", e as outras seguem. De passagem, apaga do disco as pastas `files/` que um `undo` de `close` deixou no arquivo morto sem tarefa ao lado (as que casam com uma tarefa aberta voltam para ela) e tira do bloco do Cabeção no `.git/info/exclude` as linhas cujo arquivo não existe mais. O `cabecao sync` faz isso sozinho antes de sincronizar.
 
 ```text
 $ cabecao work start --session 01M8WSCGCB3ER4T5NGEHM5TF1T --scope project:atlas --title "Migrar o rastreio" --ticket ATL-42 --branch feat/rastreio
@@ -1067,6 +1067,11 @@ Andamento gravado: work/atlas/migrar-o-rastreio/migrar-o-rastreio.md (commit ec4
 Arquivos no commit:
   work/atlas/migrar-o-rastreio/files/lote.csv
 Próximo passo: Gravado. Continue e grave de novo a cada avanço relevante; para desfazer, undo({ op: "01M8WSCG4T5R58EMKJQM4EK9J8" }).
+
+$ cabecao work prune
+Nada a apagar: nenhuma tarefa fechada com arquivos vencidos.
+Pastas files/ sem tarefa no arquivo morto (sobra de um undo de work_close), apagadas do disco:
+  work/_archive/atlas/rascunho-do-relatorio/files
 
 $ cabecao work list
 Tarefas abertas (1), as mais recentes primeiro:
@@ -1186,7 +1191,7 @@ cabecao install-hooks --remove [cliente...] | --remove --all
 | `[cliente...]` | Um ou mais de: `claude-code`, `codex`, `cursor`, `gemini`. Sem nome, os detectados nesta máquina |
 | `--all` | Os detectados nesta máquina |
 | `--print` | Mostra, por cliente, o arquivo, as entradas que gravaria, o que fica de fora e o passo manual; não grava nada |
-| `--remove` | Tira só os hooks do Cabeção (os seus ficam); sem nome, de todos os clientes |
+| `--remove` | Tira só os hooks do Cabeção (os seus ficam), de qualquer cérebro; sem nome, de todos os clientes |
 | `--npx` | Grava `npx -y cabecao@<versão> hook ...` em vez do caminho direto para o Node e o Cabeção |
 
 | Cliente | Arquivo | Eventos | Fica de fora | Depois |
@@ -1217,7 +1222,7 @@ Cada hook roda `cabecao hook <evento> --client <id> --brain <pasta>`, pelo Node 
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/node /usr/local/lib/node_modules/cabecao/dist/cabecao.mjs hook stop --client codex --brain /Users/voce/cabecao",
+            "command": "/usr/local/bin/node /usr/local/lib/node_modules/cabecao/dist/cabecao.mjs hook stop --client codex --brain /Users/voce/cabecao || exit 0",
             "timeout": 10
           }
         ]
@@ -1227,13 +1232,15 @@ Cada hook roda `cabecao hook <evento> --client <id> --brain <pasta>`, pelo Node 
 }
 ```
 
-Só as entradas do Cabeção são tocadas (as que rodam `cabecao ... hook <evento> --client <id>`): os seus hooks, os comentários e o resto do arquivo ficam, rodar de novo não duplica nada, e uma atualização troca as entradas do Cabeção no lugar. Na primeira alteração fica uma cópia do arquivo original ao lado, com o sufixo `.bak`. JSON inválido, `hooks` que não é um objeto ou arquivo somente leitura: nada é gravado naquele cliente, e os outros seguem. O [`doctor`](#cabecao-doctor) mostra o estado dos hooks por cliente e avisa do hook em dobro (plugin e `settings.json`) ou que aponta para um Node ou um Cabeção que não existe mais; o [`uninstall`](#cabecao-uninstall) tira os hooks junto.
+A linha de shell termina de modo que qualquer falha vire saída 0 (`|| exit 0` no sh, `|| exit /b 0` no cmd.exe, `; exit 0` no PowerShell): um Node removido ou uma CLI mais antiga que os hooks não faz o hook falhar e travar o pedido ou a parada do agente. Um caminho (do Node, do Cabeção ou do cérebro) que não dá para citar com segurança no shell do cliente (caractere de controle; no cmd.exe, `%`, `!` ou aspas duplas; no PowerShell, aspas duplas ou barra invertida no fim) faz aquele cliente ser recusado, com o código `unsafe_hook_path` e a dica de mover a pasta ou escrever o hook à mão; os outros clientes seguem.
 
-Os formatos foram conferidos contra a documentação oficial de cada cliente em 02/12/2026, não contra os clientes rodando. No Windows, o comando vai entre aspas duplas (e com `&` no Cursor, que roda pelo PowerShell); isso não foi conferido em nenhum cliente.
+Só as entradas do Cabeção são tocadas (as que lançam o Cabeção com `hook <evento> --client <id>`): os seus hooks, os comentários e o resto do arquivo ficam, rodar de novo não duplica nada, e uma atualização troca as entradas do Cabeção no lugar. A instalação troca só as entradas do mesmo cérebro: instalar para outro cérebro (`--brain`) acrescenta as dele e deixa as que já estavam. `--remove` e o `uninstall` tiram as entradas do Cabeção de todos os cérebros. Na primeira alteração fica uma cópia do arquivo original ao lado, com o sufixo `.bak`. JSON inválido, `hooks` que não é um objeto ou arquivo somente leitura: nada é gravado naquele cliente, e os outros seguem. O [`doctor`](#cabecao-doctor) mostra o estado dos hooks por cliente e avisa do hook em dobro (plugin e `settings.json`), do que aponta para um Node ou um Cabeção que não existe mais e do que roda uma CLI que não aceita `hook --client <id>` (uma instalação global rebaixada para uma versão anterior aos hooks); o [`uninstall`](#cabecao-uninstall) tira os hooks junto.
+
+Os formatos foram conferidos contra a documentação oficial de cada cliente em 02/12/2026, não contra os clientes rodando. No Windows, o comando vai entre aspas duplas no Codex e no Gemini CLI (cmd.exe) e entre aspas simples, com `&`, no Cursor (PowerShell); isso não foi conferido em nenhum cliente.
 
 Só o usuário roda este comando, num terminal: ele grava comandos que os clientes de IA rodam sozinhos.
 
-**Saída:** `0`; `1` com um cliente sem hooks (`claude-desktop`, `vscode`, `antigravity`) ou quando um arquivo não pôde ser editado; `2` com um cliente desconhecido; `4` sem terminal.
+**Saída:** `0`; `1` com um cliente sem hooks (`claude-desktop`, `vscode`, `antigravity`), quando um arquivo não pôde ser editado ou quando um cliente foi recusado por um caminho que o shell dele não cita com segurança (o `--print` também sai com `1` nesse caso, e o `--json` dele traz os recusados em `refused`); `2` com um cliente desconhecido; `4` sem terminal.
 
 ## cabecao uninstall
 

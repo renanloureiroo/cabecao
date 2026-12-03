@@ -65,7 +65,7 @@ A pasta do cérebro (padrão `~/cabecao`) é um repositório git comum. A estrut
 | --- | --- | --- |
 | Notas em `wiki/`, `memory/`, `raw/` | Sim | Sim |
 | Notas de tarefa em `work/` | Sim | Sim: as seções que o Cabeção não conhece ficam onde estão |
-| Arquivos temporários em `work/<projeto>/<tarefa>/files/` | Sim, até 5 MiB por arquivo e sem possível segredo; o que passa disso fica só nesta máquina, no `.git/info/exclude` | Sim |
+| Arquivos temporários em `work/<projeto>/<tarefa>/files/` | Sim, texto e mídia, até 5 MiB por arquivo e sem possível segredo; o que não passa (acima do limite, possível segredo, binário que não é mídia, nome de arquivo de instrução, caractere de controle no nome) fica só nesta máquina, no bloco do Cabeção no `.git/info/exclude` | Sim |
 | `.cabecao.json` | Sim | Sim, com cuidado; veja [.cabecao.json](./configuracao.md) |
 | `AGENTS.md`, `CLAUDE.md` | Sim | Sim (agentes, não) |
 | `.gitignore`, `.gitattributes` | Sim | Sim, mantendo as linhas do Cabeção (o `doctor` avisa se faltar alguma) |

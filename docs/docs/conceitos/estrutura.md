@@ -80,7 +80,7 @@ work/
 ├── atlas/                              um projeto (o escopo project:atlas)
 │   └── migrar-o-rastreio-para-o-sqs/   uma tarefa
 │       ├── migrar-o-rastreio-para-o-sqs.md   a nota da tarefa (type: task)
-│       └── files/                      arquivos temporários, de qualquer tipo
+│       └── files/                      arquivos temporários (texto e mídia vão para o git)
 ├── _global/                            tarefas do escopo global
 └── _archive/                           tarefas fechadas, com a mesma estrutura
     └── atlas/...

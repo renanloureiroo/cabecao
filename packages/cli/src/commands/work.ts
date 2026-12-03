@@ -128,13 +128,17 @@ const SKIP_TEXT: Readonly<Record<WorkFileSkipped['reason'], string>> = {
 /** O caminho numa linha só: um caractere de controle no nome aparece escapado (`\n`), nunca como quebra de linha. */
 const printable = (path: string): string => JSON.stringify(path).slice(1, -1);
 
+/** O motivo e o detalhe, sem repetir o rótulo quando o detalhe já começa por ele (`possível segredo (linha 1: ...)`). */
+const reasonText = (item: WorkFileSkipped): string =>
+  item.detail.startsWith(SKIP_TEXT[item.reason]) ? item.detail : `${SKIP_TEXT[item.reason]} (${item.detail})`;
+
 function skippedLines(skipped: readonly WorkFileSkipped[]): string[] {
   if (skipped.length === 0) return [];
   return [
     'Fora do commit:',
     ...skipped.map(
       (item) =>
-        `  ${printable(item.path)}: ${SKIP_TEXT[item.reason]} (${item.detail}) · ${item.on_disk ? 'só no disco desta máquina' : 'não gravado; ficou a versão anterior'}`,
+        `  ${printable(item.path)}: ${reasonText(item)} · ${item.on_disk ? 'só no disco desta máquina' : 'não gravado; ficou a versão anterior'}`,
     ),
   ];
 }

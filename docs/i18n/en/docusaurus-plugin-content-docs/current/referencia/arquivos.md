@@ -65,7 +65,7 @@ The brain folder (default `~/cabecao`) is a regular git repository. The structur
 | --- | --- | --- |
 | Notes in `wiki/`, `memory/`, `raw/` | Yes | Yes |
 | Task notes in `work/` | Yes | Yes: the sections Cabeção does not know stay where they are |
-| Temporary files in `work/<project>/<task>/files/` | Yes, up to 5 MiB per file and with no possible secret; anything beyond that stays only on this machine, in `.git/info/exclude` | Yes |
+| Temporary files in `work/<project>/<task>/files/` | Yes, text and media, up to 5 MiB per file and with no possible secret; what does not pass (over the limit, possible secret, binary that is not media, instruction file name, control character in the name) stays only on this machine, in the Cabeção block in `.git/info/exclude` | Yes |
 | `.cabecao.json` | Yes | Yes, carefully; see [.cabecao.json](./configuracao.md) |
 | `AGENTS.md`, `CLAUDE.md` | Yes | Yes (agents cannot) |
 | `.gitignore`, `.gitattributes` | Yes | Yes, keeping Cabeção's lines (`doctor` warns you if any are missing) |

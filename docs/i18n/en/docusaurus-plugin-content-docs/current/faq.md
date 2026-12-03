@@ -35,7 +35,7 @@ No. The prompt hook uses the request text only to search the brain and does not 
 
 ## The agent asked to save for no reason. How do I turn that off?
 
-That is the hooks' checkpoint: at the end of an answer, if the project files changed or there were 20 actions since the last save, it asks the agent once to save the work, and the agent can end if there was nothing to keep. To turn off only the checkpoint, set `CABECAO_HOOK_CHECKPOINT=off` in the AI client's environment. To remove the hooks: `cabecao install-hooks --remove` (or, in Claude Code, the plugin).
+That is the hooks' checkpoint: at the end of an answer, if the project files changed or there were 20 actions since the last save, it asks the agent once to save the work, and the agent can end if there was nothing to keep. In Claude Code and Codex, the change in the files only counts with at least one agent action: a log that changes on its own does not prompt. To turn off only the checkpoint, set `CABECAO_HOOK_CHECKPOINT=off` in the AI client's environment. To remove the hooks: `cabecao install-hooks --remove` (or, in Claude Code, the plugin).
 
 ## What is the difference between a handoff and a task?
 

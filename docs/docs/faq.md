@@ -35,7 +35,7 @@ Não. O hook de pedido usa o texto do pedido só para buscar no cérebro e não 
 
 ## O agente me pediu para gravar sem motivo. Como desligo isso?
 
-É o ponto de controle dos hooks: ao fim de uma resposta, se os arquivos do projeto mudaram ou houve 20 ações desde a última gravação, ele pede uma vez ao agente para gravar o trabalho, e o agente pode encerrar se não havia nada a guardar. Para desligar só ele, defina `CABECAO_HOOK_CHECKPOINT=off` no ambiente do cliente de IA. Para tirar os hooks: `cabecao install-hooks --remove` (ou, no Claude Code, o plugin).
+É o ponto de controle dos hooks: ao fim de uma resposta, se os arquivos do projeto mudaram ou houve 20 ações desde a última gravação, ele pede uma vez ao agente para gravar o trabalho, e o agente pode encerrar se não havia nada a guardar. No Claude Code e no Codex, a mudança nos arquivos só conta com pelo menos uma ação do agente: um log que muda sozinho não cobra. Para desligar só ele, defina `CABECAO_HOOK_CHECKPOINT=off` no ambiente do cliente de IA. Para tirar os hooks: `cabecao install-hooks --remove` (ou, no Claude Code, o plugin).
 
 ## Qual é a diferença entre um handoff e uma tarefa?
 

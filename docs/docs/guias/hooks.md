@@ -26,7 +26,7 @@ Todos rodam `cabecao hook <evento>` (o início e o fim, no plugin do Claude Code
 
 Ao fim de cada resposta, o hook de parada confere se houve trabalho desde a última gravação no cérebro:
 
-- **os arquivos do projeto mudaram**: a impressão digital do repositório (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado; o conteúdo nunca é lido) é outra que a da linha de base; ou
+- **os arquivos do projeto mudaram**: a impressão digital do repositório (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado; o conteúdo nunca é lido) é outra que a da linha de base. Nos clientes que contam ações (Claude Code e Codex), isso só conta se o agente fez pelo menos uma ação desde a linha de base (ou desde a última cobrança): um log ou um build que muda sozinho não cobra uma gravação a cada turno; ou
 - **houve 20 ações** de ferramenta, nos clientes que contam ações.
 
 Uma gravação mais nova que a linha de base faz a linha de base andar e nada é cobrado: um `work_save`, `work_close` ou `handoff_save` com o `session_handle` da sessão, ou um `work_save` ou `work_close` numa tarefa do mesmo projeto com outro `session_handle`. Havendo trabalho não gravado, o hook impede a parada **uma vez**, e o agente recebe:
@@ -85,9 +85,9 @@ São números dessa máquina: num computador mais lento, num cérebro maior ou c
 | Fim de sessão (sync) | Sim | Sim | Sim | Sim |
 | Como instalar | O [plugin](./claude-code.md), ou `install-hooks claude-code` | `install-hooks codex` | `install-hooks gemini` | `install-hooks cursor` |
 
-Sem o contador de ações (Gemini CLI e Cursor), o ponto de controle segue só pelos arquivos do projeto: uma sessão que só conversa e consulta não é cobrada.
+Sem o contador de ações (Gemini CLI e Cursor), o ponto de controle segue só pelos arquivos do projeto, e qualquer mudança neles conta (inclusive um log que muda sozinho): uma sessão que só conversa e consulta não é cobrada.
 
-**O que foi conferido e o que não foi.** Os módulos de cada cliente traduzem a entrada e a saída dos hooks conforme a documentação dele. Os de Codex, Cursor e Gemini CLI foram conferidos contra a **documentação oficial de cada cliente em 02/12/2026, não contra o cliente rodando**: nenhum teste do Cabeção executa esses clientes. No Windows, o comando vai entre aspas duplas (e pelo PowerShell, no Cursor), o que também não foi conferido em nenhum cliente. Se algo não funcionar, conte nas [issues](https://github.com/renanloureiroo/cabecao/issues) qual cliente e versão.
+**O que foi conferido e o que não foi.** Os módulos de cada cliente traduzem a entrada e a saída dos hooks conforme a documentação dele. Os de Codex, Cursor e Gemini CLI foram conferidos contra a **documentação oficial de cada cliente em 02/12/2026, não contra o cliente rodando**: nenhum teste do Cabeção executa esses clientes. No Windows, o comando vai entre aspas duplas pelo cmd.exe (Codex e Gemini CLI) e entre aspas simples pelo PowerShell (Cursor), o que também não foi conferido em nenhum cliente. Se algo não funcionar, conte nas [issues](https://github.com/renanloureiroo/cabecao/issues) qual cliente e versão.
 
 **Fora:** o **Antigravity** tem hooks num formato próprio, mas a documentação consultada não diz qual é a saída vazia válida da parada nem tem um evento de pedido que injete contexto; ele não é coberto. O Claude Desktop e o VS Code não têm hooks equivalentes. Nesses, valem as instruções do servidor MCP e as [skills](./skills.md).
 
@@ -141,13 +141,15 @@ Onde cada um fica:
 | `cursor` | `~/.cursor/hooks.json` |
 | `gemini` | `~/.gemini/settings.json`, chave `hooks` |
 
-Cada entrada roda `cabecao hook <evento> --client <id> --brain <pasta>`, pelo caminho direto do Node e do Cabeção (ou pelo `npx` com a versão fixada, com `--npx`). Só as entradas do Cabeção são tocadas: os seus hooks, os comentários e o resto do arquivo ficam, rodar de novo não duplica nada, e a primeira alteração deixa uma cópia `.bak` do arquivo ao lado. `--print` mostra o que seria gravado, sem gravar.
+Cada entrada roda `cabecao hook <evento> --client <id> --brain <pasta>`, pelo caminho direto do Node e do Cabeção (ou pelo `npx` com a versão fixada, com `--npx`). Só as entradas do Cabeção são tocadas: os seus hooks, os comentários e o resto do arquivo ficam, rodar de novo não duplica nada, e a primeira alteração deixa uma cópia `.bak` do arquivo ao lado. A instalação troca só as entradas do mesmo cérebro: instalar para outro cérebro (`--brain`) acrescenta as dele e mantém as que já estavam. `--print` mostra o que seria gravado, sem gravar.
+
+No Codex, no Cursor e no Gemini CLI, o comando é uma linha de shell, e ela termina de modo que qualquer falha vire saída 0 (`|| exit 0`; no Windows, `|| exit /b 0` no cmd.exe e `; exit 0` no PowerShell): um Node que sumiu ou uma CLI mais antiga que os hooks não trava o pedido nem a parada do agente. Um caminho que não dá para citar com segurança no shell do cliente (um `%` no cmd.exe, aspas duplas no PowerShell, uma quebra de linha em qualquer um) faz aquele cliente ser recusado (`unsafe_hook_path`, saída `1`), e os outros seguem: mova a pasta, ou veja a linha com `--print` e escreva o hook à mão.
 
 O `install-hooks` só roda com você, num terminal: ele grava comandos que os clientes rodam sozinhos a cada sessão, e isso é decisão sua. Um agente que o tente sai com o código 4.
 
 ### Conferir
 
-O `cabecao doctor` mostra os hooks por cliente e avisa do hook em dobro (plugin e `settings.json`) ou que aponta para um Node ou um Cabeção que não existe mais:
+O `cabecao doctor` mostra os hooks por cliente e avisa do hook em dobro (plugin e `settings.json`), do que aponta para um Node ou um Cabeção que não existe mais e do que roda uma CLI do Cabeção que não aceita `hook --client <id>` (uma instalação global rebaixada para uma versão anterior aos hooks):
 
 ```text
 ok     Hooks do Cabeção         instalados e em dia
@@ -169,16 +171,18 @@ Depois de atualizar o Cabeção (ou de trocar a versão do Node), rode `cabecao 
     original guardado em ~/.codex/hooks.json.bak
   ```
 
-- **De todos os clientes:** `cabecao install-hooks --remove`. O `cabecao uninstall` também os tira.
+- **De todos os clientes:** `cabecao install-hooks --remove`. O `cabecao uninstall` também os tira. Os dois tiram as entradas do Cabeção de todos os cérebros, não só do cérebro padrão.
 - **No plugin do Claude Code:** os hooks fazem parte dele. Para não ter nenhum, desative ou remova o plugin (`/plugin uninstall cabecao@cabecao`) e use o servidor por `install-client`.
 
 ## Problemas
 
 | Sintoma | O que fazer |
 | --- | --- |
-| O agente foi cobrado e não havia nada a gravar | O ponto de controle vê que os arquivos do projeto mudaram (inclusive por você, ou por um build) ou que houve 20 ações, não o que foi feito. O agente pode encerrar sem gravar, e a cobrança não se repete para o mesmo estado. Se incomoda, `CABECAO_HOOK_CHECKPOINT=off` |
+| O agente foi cobrado e não havia nada a gravar | O ponto de controle vê que os arquivos do projeto mudaram (inclusive por você, ou por um build; no Claude Code e no Codex, só com uma ação do agente no meio) ou que houve 20 ações, não o que foi feito. O agente pode encerrar sem gravar, e a cobrança não se repete para o mesmo estado. Se incomoda, `CABECAO_HOOK_CHECKPOINT=off` |
 | Os hooks do Codex não rodam | O Codex só roda hooks confiados: abra `/hooks` no Codex e confie nos do Cabeção, de novo a cada mudança do comando. `cabecao doctor` lembra disso |
 | No Cursor, o agente não recebe o briefing | Há relatos de que o contexto do `sessionStart` não chega ao modelo. As instruções do servidor MCP continuam pedindo o `recall`; as [skills](./skills.md) também |
 | Os hooks rodam em dobro no Claude Code | O plugin e o `install-hooks claude-code` ao mesmo tempo: `cabecao install-hooks --remove claude-code` |
 | Um hook não faz nada | Rode-o à mão e leia a saída de erro: `echo '{}' \| cabecao hook stop`. Sem o estado da sessão, ele não cobra |
 | O `doctor` diz que um hook aponta para um Node que não existe | Você trocou de versão do Node: rode `cabecao install-hooks` de novo |
+| O `doctor` diz que os hooks rodam uma CLI que não aceita o comando gravado | A instalação do Cabeção ficou mais antiga que os hooks: atualize o Cabeção ou rode `cabecao install-hooks` com a versão atual |
+| O `install-hooks` recusou um cliente (`unsafe_hook_path`) | O caminho do cérebro, do Node ou do Cabeção tem um caractere que o shell daquele cliente não cita com segurança: mova a pasta, ou escreva o hook à mão a partir do `--print` |

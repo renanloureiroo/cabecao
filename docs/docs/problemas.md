@@ -67,20 +67,26 @@ O sync para com `Sync: bloqueado. Possível segredo em ...` e diz arquivo, linha
 
 ## Um arquivo temporário de tarefa não foi para o remoto
 
-O `work_save` (ou o `cabecao sync`) deixou fora do commit um arquivo de `work/<projeto>/<tarefa>/files/` e disse por quê: `too_large` (acima de 5 MiB), `secret` (possível segredo) ou `instruction_file` (nome como `CLAUDE.md` ou `AGENTS.md`). Ele fica só nesta máquina e entra no `.git/info/exclude` do cérebro, então some do `git status`. Isso é de propósito: o sync não para por causa dele.
+O `work_save` (ou o `cabecao sync`) deixou fora do commit um arquivo de `work/<projeto>/<tarefa>/files/` e disse por quê: `too_large` (acima de 5 MiB), `secret` (possível segredo), `instruction_file` (nome como `CLAUDE.md` ou `AGENTS.md`), `binary` (compactado, documento de escritório, PDF, executável ou banco de dados, que o scanner de segredos não lê por inteiro), `invalid_name` (caractere de controle no nome) ou, só no `work_save`, `ignored` (uma regra sua do `.gitignore` ou do exclude ignora o nome). Ele fica só nesta máquina; os recusados pela guarda entram no bloco do Cabeção no `.git/info/exclude` do cérebro, então somem do `git status`. Isso é de propósito: o sync não para por causa dele.
 
 - **Grande demais:** divida o arquivo, comprima, ou guarde fora do cérebro e deixe na nota onde ele está.
 - **Segredo:** tire o segredo do arquivo. O marcador `cabecao:allow-secret` não vale nessa pasta.
-- **Era para ir mesmo:** corrija o arquivo, tire a linha dele do `.git/info/exclude` do cérebro e grave de novo (`work_save`, ou `cabecao sync`).
+- **Binário:** guarde o conteúdo em texto (um CSV no lugar da planilha, por exemplo) ou fora do cérebro, e deixe na nota onde ele está.
+- **Nome:** renomeie o arquivo.
+- **Ignorado:** a regra é sua; mude o `.gitignore` (ou a sua linha no exclude) se o arquivo deve ir.
+- **Era para ir mesmo:** corrija o arquivo e grave de novo com `work_save`. Um arquivo do bloco do Cabeção que passa na guarda sai do bloco e entra no commit sozinho. Não edite o bloco à mão (as linhas entre `# cabecao: início ...` e `# cabecao: fim`): o Cabeção o mantém, e o `cabecao work prune` tira as linhas de arquivos que não existem mais.
+- **Sumiu depois de desfazer o fechamento da tarefa:** o `undo` de um `work_close` desfaz só o commit, e os arquivos fora do git ficam no arquivo morto (`work/_archive/...`). Eles voltam para a tarefa na próxima retomada (`work_start`) ou gravação (`work_save`).
 
 Veja [Área de trabalho](./guias/area-de-trabalho.md#arquivos-temporários).
 
 ## Hooks
 
-- **O agente foi cobrado para gravar e não era para ser:** o ponto de controle cobra quando os arquivos do projeto mudaram ou houve 20 ações desde a última gravação, sem saber se o trabalho importa. O agente pode encerrar sem gravar, e a cobrança não se repete para o mesmo estado. Para desligar só o ponto de controle: `CABECAO_HOOK_CHECKPOINT=off` no ambiente do cliente.
+- **O agente foi cobrado para gravar e não era para ser:** o ponto de controle cobra quando os arquivos do projeto mudaram ou houve 20 ações desde a última gravação, sem saber se o trabalho importa. No Claude Code e no Codex, a mudança nos arquivos só conta se o agente fez pelo menos uma ação desde a linha de base: um log ou um build que muda sozinho não cobra. No Cursor e no Gemini CLI, que não contam ações, qualquer mudança nos arquivos conta. O agente pode encerrar sem gravar, e a cobrança não se repete para o mesmo estado. Para desligar só o ponto de controle: `CABECAO_HOOK_CHECKPOINT=off` no ambiente do cliente.
 - **Os hooks do Codex não rodam:** o Codex só roda hooks que você confiou. Abra `/hooks` no Codex e confie nos do Cabeção; ele pede de novo a cada mudança do comando (depois de atualizar o Cabeção, por exemplo).
 - **Os hooks rodam em dobro no Claude Code:** o plugin e o `install-hooks claude-code` juntos. Tire um: `cabecao install-hooks --remove claude-code`.
 - **Um hook aponta para um Node que não existe mais** (o `doctor` avisa): rode `cabecao install-hooks` de novo.
+- **O `doctor` diz que os hooks rodam uma CLI que não aceita o comando gravado:** a instalação global do Cabeção ficou mais antiga que os hooks (um rebaixamento de versão, por exemplo). Atualize o Cabeção ou rode `cabecao install-hooks` com a versão atual.
+- **O `install-hooks` recusou um cliente com `unsafe_hook_path`:** o caminho do cérebro, do Node ou do Cabeção tem um caractere que o shell daquele cliente não cita com segurança (`%` ou `!` no cmd.exe, aspas duplas no PowerShell, quebra de linha em qualquer um). Mova a pasta para um caminho sem ele e rode de novo, ou veja a linha com `--print` e escreva o hook à mão.
 
 Mais em [Hooks](./guias/hooks.md#problemas).
 

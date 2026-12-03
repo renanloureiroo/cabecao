@@ -124,7 +124,7 @@ Nothing gets in for a request under 12 characters, for a command (`/...`), or wh
 
 ## Before stopping: the checkpoint
 
-When the agent finishes an answer, the plugin runs `cabecao hook stop`. It checks whether there was work since the last save to the brain: the project repository changed (`HEAD`, `git status --porcelain`, and the size and time of each listed file; file contents are not read) or there were 20 tool actions (the plugin counts each action with `cabecao hook tool`, in the background). A `work_save`, `work_close`, or `handoff_save` from this session resets the count.
+When the agent finishes an answer, the plugin runs `cabecao hook stop`. It checks whether there was work since the last save to the brain: the project repository changed (`HEAD`, `git status --porcelain`, and the size and time of each listed file; file contents are not read) or there were 20 tool actions (the plugin counts each action with `cabecao hook tool`, in the background). The change in the repository only counts if the agent took at least one action since the last save or prompt: a log or a build that changes on its own does not prompt. A `work_save`, `work_close`, or `handoff_save` from this session resets the count.
 
 When there is unsaved work, the hook blocks the stop **once** and the agent receives (in Portuguese, like the rest of the CLI output):
 
@@ -183,6 +183,6 @@ The plugin follows the published versions of the `cabecao` package: the program,
 | `claude mcp list` shows `plugin:cabecao:cabecao ... Failed to connect` | Run `cabecao doctor`. Check that the `node` on the `PATH` is 22.16 or newer and that `brain_dir` (or the default brain) points to a brain |
 | The agent does not receive the briefing | Run the hook by hand and read standard error: `echo '{}' \| node <plugin folder>/server/cabecao.mjs recall --hook` |
 | A checkpoint hook does nothing | Run it by hand and read standard error, for example: `echo '{}' \| node <plugin folder>/server/cabecao.mjs hook stop` |
-| The checkpoint prompts when it should not | It prompts when the project files changed or there were 20 actions since the last save; the agent can end without saving, and the prompt does not repeat for the same state. To turn it off: `CABECAO_HOOK_CHECKPOINT=off` in Claude Code's environment |
+| The checkpoint prompts when it should not | It prompts when the project files changed (with at least one agent action in between) or there were 20 actions since the last save; the agent can end without saving, and the prompt does not repeat for the same state. To turn it off: `CABECAO_HOOK_CHECKPOINT=off` in Claude Code's environment |
 | The session-end sync did not happen | Look at `<brain>/.cabecao/logs/sync.log` |
 | The tools show up twice | Remove the old registration: `cabecao install-client --remove claude-code` |

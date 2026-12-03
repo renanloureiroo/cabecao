@@ -451,7 +451,7 @@ A passagem de bastão de uma sessão para a próxima. Num commit só, grava o ha
 
 ## work_start
 
-Abre ou retoma uma tarefa da **área de trabalho**: o trabalho em andamento que continua além de uma resposta, entre sessões e entre agentes. Cada tarefa é uma pasta `work/<projeto>/<tarefa>/` (o escopo `global` usa a pasta `_global`) com a nota da tarefa (`type: task`) e a pasta `files/`, para arquivos temporários de qualquer tipo, que vão para o git.
+Abre ou retoma uma tarefa da **área de trabalho**: o trabalho em andamento que continua além de uma resposta, entre sessões e entre agentes. Cada tarefa é uma pasta `work/<projeto>/<tarefa>/` (o escopo `global` usa a pasta `_global`) com a nota da tarefa (`type: task`) e a pasta `files/`, para arquivos temporários que vão para o git (texto e mídia, até 5 MiB cada e sem possível segredo).
 
 1. Procura uma tarefa **aberta** no escopo: por `task`; sem ela, por `ticket`; sem ele, por `branch`. Achou uma: devolve a tarefa (`status: "resumed"`) **sem gravar nada**.
 2. Não achou e veio `title`: cria a tarefa num commit (`status: "created"`), com o ticket e a branch no frontmatter e numa linha logo abaixo do título (`Ticket: ATL-42 · Branch: feat/x`), para a busca achar a tarefa pelo ticket.
@@ -528,11 +528,11 @@ O ponto de controle da tarefa, num commit só. A nota tem seções de título fi
 
 A seção `Arquivos` é gerada: a lista do que está em `files/`, com o tamanho. Seção vazia não aparece, e as seções que você escreveu à mão (no Obsidian, por exemplo) ficam onde estão. A linha do ticket e da branch é refeita a partir do frontmatter.
 
-No mesmo commit entram os arquivos de `files/` que mudaram no disco (novos, alterados e apagados) e os que vieram em `files`. Um arquivo acima de 5 MiB, com possível segredo (o scanner do lado do agente, sem o marcador `cabecao:allow-secret`) ou com nome de arquivo de instrução de cliente de IA (`CLAUDE.md`, `AGENTS.md`...) **não entra no commit**: fica só no disco desta máquina, vai para o `.git/info/exclude` do cérebro e aparece em `files_skipped`. A nota e os demais arquivos são gravados normalmente. Sem mudança nenhuma, não há commit (`changed: false`).
+No mesmo commit entram os arquivos de `files/` que mudaram no disco (novos, alterados e apagados) e os que vieram em `files`. Um arquivo com caractere de controle no nome, com nome de arquivo de instrução de cliente de IA (`CLAUDE.md`, `AGENTS.md`...), acima de 5 MiB, binário que não é mídia (compactado, documento de escritório, PDF, executável, banco de dados) ou com possível segredo (o scanner do lado do agente, sem o marcador `cabecao:allow-secret`) **não entra no commit**: fica só no disco desta máquina, vai para o bloco do Cabeção no `.git/info/exclude` do cérebro e aparece em `files_skipped`. Um nome que uma regra sua do git ignora (`.gitignore`, uma linha sua no exclude) também fica fora, só no disco. Um arquivo de `files` recusado num caminho que já está no git não é gravado: continua a versão anterior. A nota e os demais arquivos são gravados normalmente. Sem mudança nenhuma, não há commit (`changed: false`).
 
 **Entrada:** `session_handle` (obrigatório); `task` (slug, id, título ou `projeto/slug`; opcional depois de um `work_start` nesta sessão) e `scope` (só para desempatar `task` entre projetos); e pelo menos um de: `state` (até 4.000 caracteres; linhas que começam com `#` não abrem seção), `done`, `next`, `plan`, `findings`, `decisions`, `gotchas` (listas de até 200 itens de até 2.000 caracteres, uma linha cada) e `files` (até 100 arquivos de texto `{ name, content }`, `name` relativo dentro de `files/`, sem `..`, e `content` de até 1.000.000 caracteres; é para o cliente sem acesso ao disco: com acesso, grave direto em `files_dir`).
 
-**Saída:** `op`, `commit` (`null` sem mudança), `changed`, `task` (`id`, `title`, `slug`, `project`, `path`), `files_committed` (os arquivos de `files/` que entraram no commit), `files_skipped` (`path`, `reason`: `too_large`, `secret`, `instruction_file` ou `unreadable`, e `detail`, nunca o segredo), `files` (o que a seção `Arquivos` lista agora), `warnings` e `next_step`. Exemplo real:
+**Saída:** `op`, `commit` (`null` sem mudança), `changed`, `task` (`id`, `title`, `slug`, `project`, `path`), `files_committed` (os arquivos de `files/` que entraram no commit), `files_skipped` (`path`; `reason`: `too_large`, `secret`, `instruction_file`, `binary`, `invalid_name`, `ignored` ou `unreadable`; `detail`, nunca o segredo; e `on_disk`: `true` quando o arquivo está só no disco desta máquina, `false` quando um arquivo de `files` recusado não foi gravado e ficou a versão anterior), `files` (o que a seção `Arquivos` lista agora), `warnings` e `next_step`. Exemplo real:
 
 ```json
 {
@@ -554,11 +554,27 @@ No mesmo commit entram os arquivos de `files/` que mudaram no disco (novos, alte
 }
 ```
 
+Um arquivo em `files` com um token, num caminho que já estava no git (`next_step` encurtado):
+
+```json
+"files_skipped": [
+  {
+    "path": "work/atlas/migrar-o-rastreio-para-o-sqs/files/filas.csv",
+    "reason": "secret",
+    "detail": "possível segredo (linha 1: regra github-token (...)); não foi gravado: o arquivo já está no git e ficou com a versão anterior",
+    "on_disk": false
+  }
+],
+"next_step": "Gravado. Um arquivo ficou fora do commit (veja files_skipped): um não foi gravado (já estava no git, e o conteúdo novo não passou na guarda: ficou a versão anterior). ..."
+```
+
+O `next_step` separa os dois casos: os arquivos que estão só no disco desta máquina e os que não foram gravados.
+
 Sem tarefa aberta que case, o erro é `not_found`, com a dica de chamar `work_start`.
 
 ## work_close
 
-Fecha a tarefa num commit só: aplica `state` e `done` como no `work_save`, põe `valid_until` (hoje) e `expires_at` (hoje + 30 dias) na nota e move a pasta para `work/_archive/<projeto>/<tarefa>/`. A tarefa sai do `recall`, da busca e do catálogo, e a tarefa ativa da sessão é esquecida. Os arquivos de `files/` vão junto e saem da árvore 30 dias depois, na limpeza que o `cabecao sync` faz (continuam no histórico do git). `undo` com o `op` devolve a tarefa à pasta aberta.
+Fecha a tarefa num commit só: aplica `state` e `done` como no `work_save`, põe `valid_until` (hoje) e `expires_at` (hoje + 30 dias) na nota e move a pasta para `work/_archive/<projeto>/<tarefa>/`. A tarefa sai do `recall`, da busca e do catálogo, e a tarefa ativa da sessão é esquecida. Os arquivos de `files/` vão junto e saem da árvore 30 dias depois, na limpeza que o `cabecao sync` faz (continuam no histórico do git). `undo` com o `op` devolve a tarefa à pasta aberta; os arquivos de `files/` que estavam fora do git voltam para ela na próxima retomada ou gravação. Um arquivo que não passa na guarda do `work_save` vai junto para o arquivo morto, mas fora do git, e aparece em `files_skipped`.
 
 O Cabeção não tem LLM: a saída traz em `consolidate` as descobertas, decisões e armadilhas da nota, e o `next_step` pede ao agente que grave com `remember` o que for durável.
 
@@ -706,7 +722,7 @@ Sincroniza com o remoto: commita edições de fora, recebe, envia e atualiza o �
 
 **Entrada:** `session_handle` (opcional).
 
-**Saída:** `status` (`ok`, `busy`, `blocked`, `offline` ou `error`), `message`, `pulled`, `pushed`, `committed`, `conflicts`, `changed_paths`, `secrets` (arquivo, linha, coluna e regra, nunca o valor), `excluded` (arquivos temporários de tarefa, em `work/**/files/`, deixados fora do git por passarem de 5 MiB ou terem possível segredo: ficam só nesta máquina, sem bloquear o sync), `pruned` (quando a limpeza que roda antes do sync apagou a pasta `files/` de tarefas fechadas há mais de 30 dias: a tarefa, a pasta e quantos arquivos estavam no git), `attempts`, `ms`, `branch`, `remote`, `integration`, `reason`, `remote_error`, `recovered`, `config_problem`, `index` (os vetores da busca por significado na branch de índice: recebidos, calculados, enviados, pendentes; `null` quando ela não participa) e `next_step`.
+**Saída:** `status` (`ok`, `busy`, `blocked`, `offline` ou `error`), `message`, `pulled`, `pushed`, `committed`, `conflicts`, `changed_paths`, `secrets` (arquivo, linha, coluna e regra, nunca o valor), `excluded` (arquivos temporários de tarefa, em `work/**/files/`, deixados fora do git pela mesma guarda do `work_save`, com `path`, `reason` (`too_large`, `secret`, `instruction_file`, `binary` ou `invalid_name`) e `detail`, por exemplo `12,4 MB; o limite é 5,0 MB por arquivo`: ficam só nesta máquina, sem bloquear o sync), `pruned` (quando a limpeza que roda antes do sync apagou a pasta `files/` de tarefas fechadas há mais de 30 dias: a tarefa, a pasta e quantos arquivos estavam no git), `attempts`, `ms`, `branch`, `remote`, `integration`, `reason`, `remote_error`, `recovered`, `config_problem`, `index` (os vetores da busca por significado na branch de índice: recebidos, calculados, enviados, pendentes; `null` quando ela não participa) e `next_step`.
 
 ## consolidate
 

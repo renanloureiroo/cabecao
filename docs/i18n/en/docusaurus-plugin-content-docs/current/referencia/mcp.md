@@ -451,7 +451,7 @@ The handoff from one session to the next. In a single commit, it writes the hand
 
 ## work_start
 
-Opens or resumes a task in the **work area**: work in progress that goes on beyond one answer, across sessions and across agents. Each task is a folder `work/<project>/<task>/` (the `global` scope uses the `_global` folder) with the task note (`type: task`) and the `files/` folder, for temporary files of any kind, which go to git.
+Opens or resumes a task in the **work area**: work in progress that goes on beyond one answer, across sessions and across agents. Each task is a folder `work/<project>/<task>/` (the `global` scope uses the `_global` folder) with the task note (`type: task`) and the `files/` folder, for temporary files that go to git (text and media, up to 5 MiB each and with no possible secret).
 
 1. Looks for an **open** task in the scope: by `task`; without it, by `ticket`; without that, by `branch`. Found one: returns the task (`status: "resumed"`) **without writing anything**.
 2. Found none and `title` came: creates the task in one commit (`status: "created"`), with the ticket and the branch in the frontmatter and in a line right below the title (`Ticket: ATL-42 · Branch: feat/x`), so that search finds the task by its ticket.
@@ -528,11 +528,11 @@ The task's checkpoint, in a single commit. The note has sections with fixed titl
 
 The `Arquivos` (files) section is generated: the list of what is in `files/`, with the size. An empty section does not show, and the sections you wrote by hand (in Obsidian, for example) stay where they are. The ticket and branch line is rebuilt from the frontmatter.
 
-The same commit takes the files in `files/` that changed on disk (new, changed, and deleted) and the ones sent in `files`. A file over 5 MiB, with a possible secret (the agent-side scanner, without the `cabecao:allow-secret` marker), or named like an AI client instruction file (`CLAUDE.md`, `AGENTS.md`...) **does not go into the commit**: it stays only on this machine's disk, goes to the brain's `.git/info/exclude`, and shows up in `files_skipped`. The note and the other files are saved normally. With no change at all, there is no commit (`changed: false`).
+The same commit takes the files in `files/` that changed on disk (new, changed, and deleted) and the ones sent in `files`. A file with a control character in its name, named like an AI client instruction file (`CLAUDE.md`, `AGENTS.md`...), over 5 MiB, binary that is not media (archive, office document, PDF, executable, database), or with a possible secret (the agent-side scanner, without the `cabecao:allow-secret` marker) **does not go into the commit**: it stays only on this machine's disk, goes to the Cabeção block in the brain's `.git/info/exclude`, and shows up in `files_skipped`. A name that a git rule of yours ignores (`.gitignore`, a line of yours in the exclude file) also stays out, only on disk. A file in `files` refused at a path that is already in git is not written: the previous version stays. The note and the other files are saved normally. With no change at all, there is no commit (`changed: false`).
 
 **Input:** `session_handle` (required); `task` (slug, id, title, or `project/slug`; optional after a `work_start` in this session) and `scope` (only to tell apart `task` across projects); and at least one of: `state` (up to 4,000 characters; lines starting with `#` do not open a section), `done`, `next`, `plan`, `findings`, `decisions`, `gotchas` (lists of up to 200 items of up to 2,000 characters, one line each), and `files` (up to 100 text files `{ name, content }`, `name` relative inside `files/`, without `..`, and `content` up to 1,000,000 characters; it is for clients without disk access: with access, write straight into `files_dir`).
 
-**Output:** `op`, `commit` (`null` with no change), `changed`, `task` (`id`, `title`, `slug`, `project`, `path`), `files_committed` (the files in `files/` that went into the commit), `files_skipped` (`path`, `reason`: `too_large`, `secret`, `instruction_file`, or `unreadable`, and `detail`, never the secret), `files` (what the `Arquivos` section lists now), `warnings`, and `next_step`. A real example:
+**Output:** `op`, `commit` (`null` with no change), `changed`, `task` (`id`, `title`, `slug`, `project`, `path`), `files_committed` (the files in `files/` that went into the commit), `files_skipped` (`path`; `reason`: `too_large`, `secret`, `instruction_file`, `binary`, `invalid_name`, `ignored`, or `unreadable`; `detail`, never the secret; and `on_disk`: `true` when the file is only on this machine's disk, `false` when a refused file in `files` was not written and the previous version stayed), `files` (what the `Arquivos` section lists now), `warnings`, and `next_step`. A real example:
 
 ```json
 {
@@ -554,11 +554,27 @@ The same commit takes the files in `files/` that changed on disk (new, changed, 
 }
 ```
 
+A file in `files` with a token, at a path that was already in git (`next_step` shortened):
+
+```json
+"files_skipped": [
+  {
+    "path": "work/atlas/migrar-o-rastreio-para-o-sqs/files/filas.csv",
+    "reason": "secret",
+    "detail": "possível segredo (linha 1: regra github-token (...)); não foi gravado: o arquivo já está no git e ficou com a versão anterior",
+    "on_disk": false
+  }
+],
+"next_step": "Gravado. Um arquivo ficou fora do commit (veja files_skipped): um não foi gravado (já estava no git, e o conteúdo novo não passou na guarda: ficou a versão anterior). ..."
+```
+
+The `next_step` separates the two cases: the files that are only on this machine's disk and the ones that were not written.
+
 With no open task that matches, the error is `not_found`, with the hint to call `work_start`.
 
 ## work_close
 
-Closes the task in a single commit: applies `state` and `done` as in `work_save`, sets `valid_until` (today) and `expires_at` (today + 30 days) on the note, and moves the folder to `work/_archive/<project>/<task>/`. The task leaves `recall`, search, and the catalog, and the session's active task is forgotten. The files in `files/` go along and leave the tree 30 days later, in the cleanup `cabecao sync` does (they stay in the git history). `undo` with the `op` brings the task back to the open folder.
+Closes the task in a single commit: applies `state` and `done` as in `work_save`, sets `valid_until` (today) and `expires_at` (today + 30 days) on the note, and moves the folder to `work/_archive/<project>/<task>/`. The task leaves `recall`, search, and the catalog, and the session's active task is forgotten. The files in `files/` go along and leave the tree 30 days later, in the cleanup `cabecao sync` does (they stay in the git history). `undo` with the `op` brings the task back to the open folder; the files in `files/` that were outside git come back to it on the next resume or save. A file that does not pass the `work_save` guard goes along to the archive, but outside git, and shows up in `files_skipped`.
 
 The Cabeção has no LLM: the output brings in `consolidate` the note's findings, decisions, and gotchas, and `next_step` asks the agent to save with `remember` what is durable.
 
@@ -706,7 +722,7 @@ Syncs with the remote: commits outside edits, receives, pushes, and updates the 
 
 **Input:** `session_handle` (optional).
 
-**Output:** `status` (`ok`, `busy`, `blocked`, `offline`, or `error`), `message`, `pulled`, `pushed`, `committed`, `conflicts`, `changed_paths`, `secrets` (file, line, column, and rule, never the value), `excluded` (task temporary files, in `work/**/files/`, left out of git for being over 5 MiB or having a possible secret: they stay only on this machine, without blocking the sync), `pruned` (when the cleanup that runs before the sync deleted the `files/` folder of tasks closed more than 30 days ago: the task, the folder, and how many files were in git), `attempts`, `ms`, `branch`, `remote`, `integration`, `reason`, `remote_error`, `recovered`, `config_problem`, `index` (the semantic search vectors in the index branch: received, computed, pushed, pending; `null` when it does not take part), and `next_step`.
+**Output:** `status` (`ok`, `busy`, `blocked`, `offline`, or `error`), `message`, `pulled`, `pushed`, `committed`, `conflicts`, `changed_paths`, `secrets` (file, line, column, and rule, never the value), `excluded` (task temporary files, in `work/**/files/`, left out of git by the same guard as `work_save`, with `path`, `reason` (`too_large`, `secret`, `instruction_file`, `binary`, or `invalid_name`), and `detail`, for example `12,4 MB; o limite é 5,0 MB por arquivo`: they stay only on this machine, without blocking the sync), `pruned` (when the cleanup that runs before the sync deleted the `files/` folder of tasks closed more than 30 days ago: the task, the folder, and how many files were in git), `attempts`, `ms`, `branch`, `remote`, `integration`, `reason`, `remote_error`, `recovered`, `config_problem`, `index` (the semantic search vectors in the index branch: received, computed, pushed, pending; `null` when it does not take part), and `next_step`.
 
 ## consolidate
 

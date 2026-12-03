@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accessOf } from '../src/access.ts';
 import { currentBranch } from '../src/commands/recall.ts';
 import { syncText } from '../src/commands/sync.ts';
+import { workSaveText } from '../src/commands/work.ts';
 import { renderHookBriefing } from '../src/hook/briefing.ts';
 import {
   brainRepo,
@@ -248,6 +249,40 @@ describe('cabecao work', { timeout: TEST_TIMEOUT_MS }, () => {
     for (const action of ['start', 'save', 'close', 'list']) expect(accessOf('work', [action])).toBe('memory');
     expect(accessOf('work', ['prune'])).toBe('admin');
     expect(accessOf('work', [])).toBe('memory');
+  });
+
+  it('save no terminal: o motivo de um arquivo fora do commit aparece uma vez só', () => {
+    const text = workSaveText({
+      op: '01M8X0QMZMD2W07VSV066W3BNR',
+      commit: 'a43b6fe157a43b6fe157a43b6fe157a43b6fe157',
+      changed: true,
+      task: { id: '01M8X0QMNRYATD17GA6741ESV1', title: 'T', slug: 't', project: 'atlas', path: TASK },
+      files_committed: [],
+      files_skipped: [
+        {
+          path: `${FILES}/teste.env`,
+          reason: 'secret',
+          detail: 'possível segredo (linha 1: regra github-token (Token do GitHub))',
+          on_disk: true,
+        },
+        {
+          path: `${FILES}/grande.bin`,
+          reason: 'too_large',
+          detail: '5,7 MB; o limite é 5,0 MB por arquivo',
+          on_disk: true,
+        },
+      ],
+      files: [],
+      warnings: [],
+      next_step: 'Gravado.',
+    });
+    expect(text).toContain(
+      `  ${FILES}/teste.env: possível segredo (linha 1: regra github-token (Token do GitHub)) · só no disco desta máquina`,
+    );
+    expect(text).not.toContain('possível segredo (possível segredo');
+    expect(text).toContain(
+      `  ${FILES}/grande.bin: grande demais (5,7 MB; o limite é 5,0 MB por arquivo) · só no disco desta máquina`,
+    );
   });
 });
 

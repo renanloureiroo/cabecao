@@ -26,7 +26,7 @@ They all run `cabecao hook <event>` (start and end, in the Claude Code plugin, r
 
 At the end of each answer, the stop hook checks whether there was work since the last save to the brain:
 
-- **the project files changed**: the repository fingerprint (`HEAD`, `git status --porcelain`, and the size and time of each listed file; the content is never read) differs from the baseline's; or
+- **the project files changed**: the repository fingerprint (`HEAD`, `git status --porcelain`, and the size and time of each listed file; the content is never read) differs from the baseline's. In the clients that count actions (Claude Code and Codex), this only counts if the agent took at least one action since the baseline (or since the last prompt): a log or a build that changes on its own does not ask for a save every turn; or
 - **there were 20 tool actions**, in the clients that count actions.
 
 A save newer than the baseline moves the baseline forward and nothing is asked: a `work_save`, `work_close`, or `handoff_save` with the session's `session_handle`, or a `work_save` or `work_close` on a task of the same project with another `session_handle`. With unsaved work, the hook blocks the stop **once**, and the agent receives:
@@ -87,9 +87,9 @@ These are that machine's numbers: on a slower computer, a bigger brain, or a bus
 | Session end (sync) | Yes | Yes | Yes | Yes |
 | How to install | The [plugin](./claude-code.md), or `install-hooks claude-code` | `install-hooks codex` | `install-hooks gemini` | `install-hooks cursor` |
 
-Without the action counter (Gemini CLI and Cursor), the checkpoint goes only by the project files: a session that only talks and looks things up is not asked to save.
+Without the action counter (Gemini CLI and Cursor), the checkpoint goes only by the project files, and any change in them counts (including a log that changes on its own): a session that only talks and looks things up is not asked to save.
 
-**What was checked and what was not.** Each client's module translates the hooks' input and output according to that client's documentation. The Codex, Cursor, and Gemini CLI ones were checked against **each client's official documentation on 2026-12-02, not against the client running**: no Cabeção test runs these clients. On Windows, the command goes in double quotes (and through PowerShell, in Cursor), which was not checked in any client either. If something does not work, tell us in the [issues](https://github.com/renanloureiroo/cabecao/issues) which client and version.
+**What was checked and what was not.** Each client's module translates the hooks' input and output according to that client's documentation. The Codex, Cursor, and Gemini CLI ones were checked against **each client's official documentation on 2026-12-02, not against the client running**: no Cabeção test runs these clients. On Windows, the command goes in double quotes through cmd.exe (Codex and Gemini CLI) and in single quotes through PowerShell (Cursor), which was not checked in any client either. If something does not work, tell us in the [issues](https://github.com/renanloureiroo/cabecao/issues) which client and version.
 
 **Left out:** **Antigravity** has hooks in its own format, but the documentation consulted does not say what the valid empty output of the stop is, nor does it have a request event that injects context; it is not covered. Claude Desktop and VS Code have no equivalent hooks. In those, the MCP server instructions and the [skills](./skills.md) apply.
 
@@ -143,13 +143,15 @@ Where each one lives:
 | `cursor` | `~/.cursor/hooks.json` |
 | `gemini` | `~/.gemini/settings.json`, `hooks` key |
 
-Each entry runs `cabecao hook <event> --client <id> --brain <folder>`, through the direct path of Node and of Cabeção (or through `npx` with the version pinned, with `--npx`). Only Cabeção's entries are touched: your hooks, the comments, and the rest of the file stay, running it again duplicates nothing, and the first change leaves a `.bak` copy of the file next to it. `--print` shows what would be written, without writing.
+Each entry runs `cabecao hook <event> --client <id> --brain <folder>`, through the direct path of Node and of Cabeção (or through `npx` with the version pinned, with `--npx`). Only Cabeção's entries are touched: your hooks, the comments, and the rest of the file stay, running it again duplicates nothing, and the first change leaves a `.bak` copy of the file next to it. Installing replaces only the entries of the same brain: installing for another brain (`--brain`) adds its entries and keeps the ones already there. `--print` shows what would be written, without writing.
+
+In Codex, Cursor, and Gemini CLI, the command is a shell line, and it ends so that any failure becomes exit code 0 (`|| exit 0`; on Windows, `|| exit /b 0` in cmd.exe and `; exit 0` in PowerShell): a Node that is gone or a CLI older than the hooks does not block the agent's request or stop. A path that cannot be safely quoted in the client's shell (a `%` in cmd.exe, double quotes in PowerShell, a line break in any of them) makes that client be refused (`unsafe_hook_path`, exit code `1`), and the others go on: move the folder, or look at the line with `--print` and write the hook by hand.
 
 `install-hooks` only runs with you, in a terminal: it writes commands the clients run on their own at every session, and that is your decision. An agent that tries it exits with code 4.
 
 ### Check
 
-`cabecao doctor` shows the hooks per client and warns about a duplicate hook (plugin and `settings.json`) or one that points to a Node or a Cabeção that no longer exists:
+`cabecao doctor` shows the hooks per client and warns about a duplicate hook (plugin and `settings.json`), about one that points to a Node or a Cabeção that no longer exists, and about one that runs a Cabeção CLI that does not accept `hook --client <id>` (a global install downgraded to a version older than the hooks):
 
 ```text
 ok     Hooks do Cabeção         instalados e em dia
@@ -171,16 +173,18 @@ After updating Cabeção (or changing the Node version), run `cabecao install-ho
     original guardado em ~/.codex/hooks.json.bak
   ```
 
-- **From all clients:** `cabecao install-hooks --remove`. `cabecao uninstall` also removes them.
+- **From all clients:** `cabecao install-hooks --remove`. `cabecao uninstall` also removes them. Both remove Cabeção's entries for every brain, not only for the default brain.
 - **In the Claude Code plugin:** the hooks are part of it. To have none, disable or remove the plugin (`/plugin uninstall cabecao@cabecao`) and use the server through `install-client`.
 
 ## Problems
 
 | Symptom | What to do |
 | --- | --- |
-| The agent was asked to save and there was nothing to save | The checkpoint sees that the project files changed (including by you, or by a build) or that there were 20 actions, not what was done. The agent can end without saving, and the request is not repeated for the same state. If it bothers you, `CABECAO_HOOK_CHECKPOINT=off` |
+| The agent was asked to save and there was nothing to save | The checkpoint sees that the project files changed (including by you, or by a build; in Claude Code and Codex, only with an agent action in between) or that there were 20 actions, not what was done. The agent can end without saving, and the request is not repeated for the same state. If it bothers you, `CABECAO_HOOK_CHECKPOINT=off` |
 | The Codex hooks do not run | Codex only runs trusted hooks: open `/hooks` in Codex and trust Cabeção's, again on every change to the command. `cabecao doctor` reminds you of this |
 | In Cursor, the agent does not get the briefing | There are reports that the `sessionStart` context does not reach the model. The MCP server instructions still ask for `recall`; so do the [skills](./skills.md) |
 | The hooks run twice in Claude Code | The plugin and `install-hooks claude-code` at the same time: `cabecao install-hooks --remove claude-code` |
 | A hook does nothing | Run it by hand and read standard error: `echo '{}' \| cabecao hook stop`. Without the session state, it does not ask to save |
 | `doctor` says a hook points to a Node that does not exist | You changed the Node version: run `cabecao install-hooks` again |
+| `doctor` says the hooks run a CLI that does not accept the written command | The Cabeção install became older than the hooks: update Cabeção or run `cabecao install-hooks` with the current version |
+| `install-hooks` refused a client (`unsafe_hook_path`) | The path to the brain, to Node, or to Cabeção has a character that the client's shell cannot quote safely: move the folder, or write the hook by hand from the `--print` output |

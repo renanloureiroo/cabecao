@@ -30,7 +30,7 @@ Tudo o que o git não ignora: notas, anexos, `dashboards/`, `AGENTS.md`, `CLAUDE
 
 ## Arquivos temporários de tarefa
 
-Os arquivos em `work/<projeto>/<tarefa>/files/` (veja [Área de trabalho](../guias/area-de-trabalho.md)) vão para o remoto como qualquer arquivo, com duas exceções. Um arquivo que ainda não está no git e passa de 5 MiB, ou tem um possível segredo, **não bloqueia o sync e não é commitado**: fica só nesta máquina, entra no `.git/info/exclude` do cérebro (sai do `git status`) e o sync avisa. O marcador `cabecao:allow-secret` não vale nessa pasta, porque quem grava ali são os agentes.
+Os arquivos em `work/<projeto>/<tarefa>/files/` (veja [Área de trabalho](../guias/area-de-trabalho.md)) passam pela mesma guarda do `work_save`. Um arquivo que ainda não está no git e tem caractere de controle no nome, nome de arquivo de instrução de cliente de IA (`CLAUDE.md`, `AGENTS.md`...), mais de 5 MiB, um formato binário que não é mídia (compactado, documento de escritório, PDF, executável, banco de dados) ou um possível segredo **não bloqueia o sync e não é commitado**: fica só nesta máquina, entra no bloco do Cabeção no `.git/info/exclude` do cérebro (sai do `git status`) e o sync avisa, com o motivo. O marcador `cabecao:allow-secret` não vale nessa pasta, porque quem grava ali são os agentes.
 
 ```text
 $ cabecao sync
@@ -39,7 +39,7 @@ Recebidos: 0 commits · enviados: 4 · criados neste sync: 0
 Área de trabalho: arquivos de 1 tarefa fechada há mais de 30 dias apagados da árvore (continuam no histórico do git):
   work/_archive/atlas/migrar-o-rastreio/files (2 arquivos)
 Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):
-  work/atlas/relatorio/files/dump.sql: grande demais (13002342 bytes; o limite é 5242880 por arquivo)
+  work/atlas/relatorio/files/dump.sql: grande demais (12,4 MB; o limite é 5,0 MB por arquivo)
 ```
 
 Fora de `files/`, nada muda: um segredo bloqueia o sync. E um arquivo de `files/` que **já está** no git e passa a ter um segredo também bloqueia, como qualquer arquivo rastreado.

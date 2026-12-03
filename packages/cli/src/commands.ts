@@ -860,7 +860,8 @@ export const COMMANDS: readonly CommandSpec[] = [
     },
     details: [
       'O trabalho em andamento de uma tarefa, entre sessões e entre agentes, em work/<projeto>/<tarefa>/: a nota da',
-      'tarefa (type: task) e a pasta files/, com arquivos temporários de qualquer tipo, que vão para o git.',
+      'tarefa (type: task) e a pasta files/, com os arquivos temporários: texto e mídia vão para o git; o resto fica',
+      'só nesta máquina.',
       '',
       'start: retoma a tarefa aberta que casa com --task, senão com --ticket, senão com --branch, sem gravar nada; sem',
       '    nenhuma que case, cria com --title (num commit); sem --title, mostra as abertas do escopo para escolher.',

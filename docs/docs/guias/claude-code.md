@@ -124,7 +124,7 @@ Nada entra para um pedido com menos de 12 caracteres, para um comando (`/...`) o
 
 ## Antes de parar: o ponto de controle
 
-Quando o agente termina uma resposta, o plugin roda `cabecao hook stop`. Ele confere se houve trabalho desde a última gravação no cérebro: o repositório do projeto mudou (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado; o conteúdo dos arquivos não é lido) ou houve 20 ações de ferramenta (o plugin conta cada ação com `cabecao hook tool`, em segundo plano). Um `work_save`, `work_close` ou `handoff_save` desta sessão zera a conta.
+Quando o agente termina uma resposta, o plugin roda `cabecao hook stop`. Ele confere se houve trabalho desde a última gravação no cérebro: o repositório do projeto mudou (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado; o conteúdo dos arquivos não é lido) ou houve 20 ações de ferramenta (o plugin conta cada ação com `cabecao hook tool`, em segundo plano). A mudança no repositório só conta se o agente fez pelo menos uma ação desde a última gravação ou cobrança: um log ou um build que muda sozinho não cobra. Um `work_save`, `work_close` ou `handoff_save` desta sessão zera a conta.
 
 Havendo trabalho não gravado, o hook impede a parada **uma vez** e o agente recebe:
 
@@ -183,6 +183,6 @@ O plugin acompanha as versões publicadas do pacote `cabecao`: o programa, os ho
 | `claude mcp list` mostra `plugin:cabecao:cabecao ... Failed to connect` | Rode `cabecao doctor`. Confira se o `node` do `PATH` é 22.16 ou mais novo e se `brain_dir` (ou o cérebro padrão) aponta para um cérebro |
 | O agente não recebe o briefing | Rode o hook à mão e leia a saída de erro: `echo '{}' \| node <pasta do plugin>/server/cabecao.mjs recall --hook` |
 | Um hook de cobrança não faz nada | Rode-o à mão e leia a saída de erro, por exemplo: `echo '{}' \| node <pasta do plugin>/server/cabecao.mjs hook stop` |
-| O ponto de controle cobra quando não devia | Ele cobra quando os arquivos do projeto mudaram ou houve 20 ações desde a última gravação; o agente pode encerrar sem gravar, e a cobrança não se repete para o mesmo estado. Para desligar: `CABECAO_HOOK_CHECKPOINT=off` no ambiente do Claude Code |
+| O ponto de controle cobra quando não devia | Ele cobra quando os arquivos do projeto mudaram (com pelo menos uma ação do agente no meio) ou houve 20 ações desde a última gravação; o agente pode encerrar sem gravar, e a cobrança não se repete para o mesmo estado. Para desligar: `CABECAO_HOOK_CHECKPOINT=off` no ambiente do Claude Code |
 | O sync do fim de sessão não aconteceu | Veja `<cérebro>/.cabecao/logs/sync.log` |
 | As tools aparecem duas vezes | Tire o registro antigo: `cabecao install-client --remove claude-code` |

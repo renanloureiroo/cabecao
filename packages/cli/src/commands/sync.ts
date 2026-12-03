@@ -125,7 +125,10 @@ export function syncText(output: CliSyncOutput, upgrade?: string): string {
     lines.push('Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):');
     for (const item of excluded) {
       // um caractere de controle no nome aparece escapado (`\n`), nunca como quebra de linha
-      lines.push(`  ${JSON.stringify(item.path).slice(1, -1)}: ${EXCLUDED_TEXT[item.reason]} (${item.detail})`);
+      // o detalhe do núcleo já pode começar pelo rótulo (`possível segredo (linha 1: ...)`): não repete
+      const label = EXCLUDED_TEXT[item.reason];
+      const reason = item.detail.startsWith(label) ? item.detail : `${label} (${item.detail})`;
+      lines.push(`  ${JSON.stringify(item.path).slice(1, -1)}: ${reason}`);
     }
   }
   if (output.secrets.length > 0) {

@@ -206,7 +206,7 @@ Each event reads the session JSON from standard input, with a size cap and field
 
 Each client's format, and what has no equivalent in it, is under [`install-hooks`](#cabecao-install-hooks).
 
-**The checkpoint** (`stop`) decides whether there was work since the last save: the fingerprint of the project repository (`HEAD`, `git status --porcelain` and the size and time of each listed file, with a short deadline; contents are never read) changed, or there were 20 actions. A save newer than the baseline moves the baseline and nothing is asked: one from this session (`work_save`, `work_close` or `handoff_save` under the briefing's `session_handle`) or one of a task in the session's scope under any other `session_handle` (`work_save` or `work_close`; an agent that calls `recall` on its own gets another handle). A `handoff_save` under another handle does not count, because it does not say which project it is about. With unsaved work, it stops the agent from ending once (in Claude Code and Codex, `{"decision":"block","reason":"..."}`; in Gemini CLI, `{"decision":"deny","reason":"..."}`; in Cursor, `{"followup_message":"..."}`, which becomes the next prompt): the agent gets a short text with the `session_handle`, the session's active task (or the request to open one with `work_start` in the project scope), the request for `work_save` with state, done, next step and findings and for `remember` of what is durable, and the way out: if there was no work that needs to continue, it just ends. It never asks twice for the same state, never on a hook-driven continuation (`stop_hook_active`; in Cursor, `loop_count` above 0 or a stop that did not complete normally), never in the brain's own folder and never without the session state. `CABECAO_HOOK_CHECKPOINT=off` turns it off.
+**The checkpoint** (`stop`) decides whether there was work since the last save: the fingerprint of the project repository (`HEAD`, `git status --porcelain` and the size and time of each listed file, with a short deadline; contents are never read) changed, or there were 20 actions. In Claude Code and Codex, which count actions, the change in the files only counts if there was at least one agent action since the baseline (or since the last prompt): a log or a build that changes on its own does not prompt. In Gemini CLI and Cursor, which do not count actions, the change in the files is enough. A save newer than the baseline moves the baseline and nothing is asked: one from this session (`work_save`, `work_close` or `handoff_save` under the briefing's `session_handle`) or one of a task in the session's scope under any other `session_handle` (`work_save` or `work_close`; an agent that calls `recall` on its own gets another handle). A `handoff_save` under another handle does not count, because it does not say which project it is about. With unsaved work, it stops the agent from ending once (in Claude Code and Codex, `{"decision":"block","reason":"..."}`; in Gemini CLI, `{"decision":"deny","reason":"..."}`; in Cursor, `{"followup_message":"..."}`, which becomes the next prompt): the agent gets a short text with the `session_handle`, the session's active task (or the request to open one with `work_start` in the project scope), the request for `work_save` with state, done, next step and findings and for `remember` of what is durable, and the way out: if there was no work that needs to continue, it just ends. It never asks twice for the same state, never on a hook-driven continuation (`stop_hook_active`; in Cursor, `loop_count` above 0 or a stop that did not complete normally), never in the brain's own folder and never without the session state. `CABECAO_HOOK_CHECKPOINT=off` turns it off.
 
 **The session state** lives in `<brain>/.cabecao/sessions/`, outside git: the `session_handle`, the project folder and scope, the work baseline, the last checkpoint, the notes already put in context and the action counter (append-only). The session start creates it when it gets the session id (`session_id`; in Cursor, `conversation_id`); files unchanged for more than 14 days are removed along the way.
 
@@ -224,7 +224,7 @@ cabecao doctor [--offline]
 | --- | --- |
 | `--offline` | Does not contact the remote (nor run the public repository check) |
 
-It checks: the Cabeção version and how it was installed (with the command that updates it); Node.js and git; whether the folder is a brain and the schema version; the machine configuration; the git identity; `commit.gpgsign`; the remote (reachable, and with credentials that work without a terminal, with a short timeout) and, for HTTPS on a known provider, whether the repository looks public; `.gitignore` and `.gitattributes`; the local database; semantic search (when on: runtime, model, and chunks without a vector); orphaned locks and interrupted operations; pending conflicts; on Windows, the path length; the MCP server registration in the AI clients (it only reads the files, it does not run anything) and, when installed, the Claude Code plugin; the Cabeção skills; Cabeção's hooks per client (it warns about a hook running twice with the plugin and about one pointing to a Node or a Cabeção that no longer exists); the scheduled sync (it only queries the scheduler when `cabecao schedule on` registered something); and the `ask` answer provider.
+It checks: the Cabeção version and how it was installed (with the command that updates it); Node.js and git; whether the folder is a brain and the schema version; the machine configuration; the git identity; `commit.gpgsign`; the remote (reachable, and with credentials that work without a terminal, with a short timeout) and, for HTTPS on a known provider, whether the repository looks public; `.gitignore` and `.gitattributes`; the local database; semantic search (when on: runtime, model, and chunks without a vector); orphaned locks and interrupted operations; pending conflicts; on Windows, the path length; the MCP server registration in the AI clients (it only reads the files, it does not run anything) and, when installed, the Claude Code plugin; the Cabeção skills; Cabeção's hooks per client (it warns about a hook running twice with the plugin, about one pointing to a Node or a Cabeção that no longer exists, and about one running a Cabeção CLI older than the hooks, which does not accept `hook --client <id>`); the scheduled sync (it only queries the scheduler when `cabecao schedule on` registered something); and the `ask` answer provider.
 
 ```text
 $ cabecao doctor --offline
@@ -282,7 +282,7 @@ cabecao sync --hook
 
 It commits what was edited outside Cabeção, receives what came from the remote, integrates without discarding anything (the same note edited on both sides produces a `nota.conflict-<máquina>-<data>.md` copy next to it), and pushes. Before committing and before pushing, it looks for secrets: if it finds any, it blocks and shows the file, line, and rule, never the value.
 
-Before syncing, it deletes from the tree the `files/` folder of work-area tasks closed more than 30 days ago (like [`cabecao work prune`](#cabecao-work)), in a commit that the sync itself pushes; the files stay in the git history. It is best effort: an error in this cleanup becomes a warning on standard error and the sync goes on. A task temporary file (in `work/<project>/<task>/files/`) that never went to git and is over 5 MiB or has a possible secret does not block the sync: it stays out of the commit, only on this machine, goes to `.git/info/exclude`, and shows up in the output. This holds in every mode (`--detach`, `--hook`, and the scheduled one, which run `cabecao sync --log`).
+Before syncing, it deletes from the tree the `files/` folder of work-area tasks closed more than 30 days ago (like [`cabecao work prune`](#cabecao-work)), in a commit that the sync itself pushes; the files stay in the git history. It is best effort: an error in this cleanup becomes a warning on standard error and the sync goes on. A task temporary file (in `work/<project>/<task>/files/`) that never went to git and does not pass the [work area](../guias/area-de-trabalho.md#temporary-files) guard (control character in the name, named like an AI client instruction file, over 5 MiB, binary that is not media, possible secret) does not block the sync: it stays out of the commit, only on this machine, goes to the Cabeção block in `.git/info/exclude`, and shows up in the output, with the reason. This holds in every mode (`--detach`, `--hook`, and the scheduled one, which run `cabecao sync --log`).
 
 ```text
 $ cabecao sync
@@ -299,7 +299,7 @@ Recebidos: 0 commits · enviados: 4 · criados neste sync: 0
 Área de trabalho: arquivos de 1 tarefa fechada há mais de 30 dias apagados da árvore (continuam no histórico do git):
   work/_archive/atlas/migrar-o-rastreio/files (2 arquivos)
 Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):
-  work/atlas/relatorio/files/dump.sql: grande demais (13002342 bytes; o limite é 5242880 por arquivo)
+  work/atlas/relatorio/files/dump.sql: grande demais (12,4 MB; o limite é 5,0 MB por arquivo)
 ```
 
 `--detach` returns in milliseconds and leaves `cabecao sync --log` running in a detached process, which keeps going after the terminal (or Claude Code) closes:
@@ -1022,7 +1022,7 @@ Saves the handoff (the next `recall` delivers it) and, if there was work, the se
 
 ## cabecao work
 
-The work area: the work in progress of a task, across sessions and across agents, in `work/<project>/<task>/` (the task note, `type: task`, and the `files/` folder, with temporary files of any kind, which go to git). `start`, `save`, and `close` are the [`work_start`, `work_save`, and `work_close`](./mcp.md#work_start) tools, with the same fields and limits.
+The work area: the work in progress of a task, across sessions and across agents, in `work/<project>/<task>/` (the task note, `type: task`, and the `files/` folder, with temporary files that go to git: text and media, with no secret and up to 5 MiB each). `start`, `save`, and `close` are the [`work_start`, `work_save`, and `work_close`](./mcp.md#work_start) tools, with the same fields and limits.
 
 ```text
 cabecao work start --session <id> --scope <scope> [--task <task>] [--title <title>] [--goal <text>] [--branch <b>] [--ticket <t>]
@@ -1050,10 +1050,10 @@ cabecao work start|save|close --json-input < input.json
 | `--json-input` | `start`, `save`, `close` | Reads from standard input a JSON with the tool's fields (the way to send `files`) |
 
 - **`start`** resumes the open task that matches `--task`, else `--ticket`, else `--branch`, without writing anything; with none that matches, creates one with `--title` (in one commit); without `--title`, shows the scope's open tasks to choose from. It shows the whole note (as data) and the temporary files folder.
-- **`save`** is the checkpoint, in one commit: the note and the files in `files/` that changed on disk. A file over 5 MiB, with a possible secret, or named like an AI client instruction file stays out of the commit, only on this machine. With no change at all, it does not commit.
+- **`save`** is the checkpoint, in one commit: the note and the files in `files/` that changed on disk. A file that does not pass the guard (control character in the name, named like an AI client instruction file, over 5 MiB, binary that is not media, possible secret, or, for a file sent in `files`, a name that a git rule of yours ignores) stays out of the commit and shows up under "Fora do commit:" (out of the commit), with the reason and what happened to it: only on this machine's disk, or not written (a `files` entry refused at a path already in git keeps the previous version). The reasons are in the [work area](../guias/area-de-trabalho.md#temporary-files). With no change at all, it does not commit.
 - **`close`** applies the final state and moves the folder to `work/_archive/`: the task leaves `recall` and search, and `cabecao undo --op <id>` brings it back. It shows the findings, decisions, and gotchas, to save with `remember` what is durable.
 - **`list`** shows the tasks, newest first. It only reads.
-- **`prune`** deletes from the tree the `files/` folder of tasks closed more than 30 days ago, in one commit (the files stay in the git history). `cabecao sync` does this by itself before syncing.
+- **`prune`** deletes from the tree the `files/` folder of tasks closed more than 30 days ago, in one commit (the files stay in the git history). It goes task by task: one that cannot be cleaned safely (a symbolic link in the path, an unreadable note) is skipped and listed under "Puladas" (skipped), and the others go on. Along the way, it deletes from disk the `files/` folders that an `undo` of `close` left in the archive with no task next to them (the ones that match an open task go back to it) and removes from the Cabeção block in `.git/info/exclude` the lines whose file no longer exists. `cabecao sync` does this by itself before syncing.
 
 ```text
 $ cabecao work start --session 01M8WSCGCB3ER4T5NGEHM5TF1T --scope project:atlas --title "Migrar o rastreio" --ticket ATL-42 --branch feat/rastreio
@@ -1067,6 +1067,11 @@ Andamento gravado: work/atlas/migrar-o-rastreio/migrar-o-rastreio.md (commit ec4
 Arquivos no commit:
   work/atlas/migrar-o-rastreio/files/lote.csv
 Próximo passo: Gravado. Continue e grave de novo a cada avanço relevante; para desfazer, undo({ op: "01M8WSCG4T5R58EMKJQM4EK9J8" }).
+
+$ cabecao work prune
+Nada a apagar: nenhuma tarefa fechada com arquivos vencidos.
+Pastas files/ sem tarefa no arquivo morto (sobra de um undo de work_close), apagadas do disco:
+  work/_archive/atlas/rascunho-do-relatorio/files
 
 $ cabecao work list
 Tarefas abertas (1), as mais recentes primeiro:
@@ -1186,7 +1191,7 @@ cabecao install-hooks --remove [cliente...] | --remove --all
 | `[cliente...]` | One or more of: `claude-code`, `codex`, `cursor`, `gemini`. Without a name, the ones detected on this machine |
 | `--all` | The ones detected on this machine |
 | `--print` | Shows, per client, the file, the entries it would write, what is left out and the manual step; does not write anything |
-| `--remove` | Removes only Cabeção's hooks (yours stay); without a name, from every client |
+| `--remove` | Removes only Cabeção's hooks (yours stay), for any brain; without a name, from every client |
 | `--npx` | Writes `npx -y cabecao@<version> hook ...` instead of the direct path to Node and Cabeção |
 
 | Client | File | Events | Left out | Afterwards |
@@ -1217,7 +1222,7 @@ Each hook runs `cabecao hook <event> --client <id> --brain <folder>`, through No
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/local/bin/node /usr/local/lib/node_modules/cabecao/dist/cabecao.mjs hook stop --client codex --brain /Users/voce/cabecao",
+            "command": "/usr/local/bin/node /usr/local/lib/node_modules/cabecao/dist/cabecao.mjs hook stop --client codex --brain /Users/voce/cabecao || exit 0",
             "timeout": 10
           }
         ]
@@ -1227,13 +1232,15 @@ Each hook runs `cabecao hook <event> --client <id> --brain <folder>`, through No
 }
 ```
 
-Only Cabeção's entries are touched (the ones that run `cabecao ... hook <event> --client <id>`): your hooks, the comments and the rest of the file stay, running it again duplicates nothing, and an update replaces Cabeção's entries in place. On the first change, a copy of the original file is kept next to it, with the `.bak` suffix. Invalid JSON, `hooks` that is not an object or a read-only file: nothing is written for that client, and the others go on. [`doctor`](#cabecao-doctor) shows the hooks state per client and warns about a hook running twice (plugin and `settings.json`) or pointing to a Node or a Cabeção that no longer exists; [`uninstall`](#cabecao-uninstall) removes the hooks too.
+The shell line ends so that any failure becomes exit code 0 (`|| exit 0` in sh, `|| exit /b 0` in cmd.exe, `; exit 0` in PowerShell): a removed Node or a CLI older than the hooks does not make the hook fail and block the agent's request or stop. A path (to Node, to Cabeção, or to the brain) that cannot be safely quoted in the client's shell (a control character; in cmd.exe, `%`, `!`, or double quotes; in PowerShell, double quotes or a trailing backslash) makes that client be refused, with the code `unsafe_hook_path` and the hint to move the folder or write the hook by hand; the other clients go on.
 
-The formats were checked against each client's official documentation on 2026-12-02, not against the clients running. On Windows, the command is double-quoted (with `&` in Cursor, which runs it through PowerShell); this was not checked in any client.
+Only Cabeção's entries are touched (the ones that launch Cabeção with `hook <event> --client <id>`): your hooks, the comments and the rest of the file stay, running it again duplicates nothing, and an update replaces Cabeção's entries in place. Installing replaces only the entries of the same brain: installing for another brain (`--brain`) adds its entries and leaves the ones already there. `--remove` and `uninstall` remove Cabeção's entries for every brain. On the first change, a copy of the original file is kept next to it, with the `.bak` suffix. Invalid JSON, `hooks` that is not an object or a read-only file: nothing is written for that client, and the others go on. [`doctor`](#cabecao-doctor) shows the hooks state per client and warns about a hook running twice (plugin and `settings.json`), about one pointing to a Node or a Cabeção that no longer exists, and about one running a CLI that does not accept `hook --client <id>` (a global install downgraded to a version older than the hooks); [`uninstall`](#cabecao-uninstall) removes the hooks too.
+
+The formats were checked against each client's official documentation on 2026-12-02, not against the clients running. On Windows, the command is double-quoted in Codex and Gemini CLI (cmd.exe) and single-quoted, with `&`, in Cursor (PowerShell); this was not checked in any client.
 
 Only the user runs this command, in a terminal: it writes commands the AI clients run on their own.
 
-**Exit:** `0`; `1` with a client without hooks (`claude-desktop`, `vscode`, `antigravity`) or when a file could not be edited; `2` with an unknown client; `4` without a terminal.
+**Exit:** `0`; `1` with a client without hooks (`claude-desktop`, `vscode`, `antigravity`), when a file could not be edited, or when a client was refused because of a path its shell cannot quote safely (`--print` also exits with `1` in that case, and its `--json` lists the refused clients in `refused`); `2` with an unknown client; `4` without a terminal.
 
 ## cabecao uninstall
 

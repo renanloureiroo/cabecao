@@ -30,7 +30,7 @@ Everything git does not ignore: notes, attachments, `dashboards/`, `AGENTS.md`, 
 
 ## Task temporary files
 
-The files in `work/<project>/<task>/files/` (see [Work area](../guias/area-de-trabalho.md)) go to the remote like any file, with two exceptions. A file that is not in git yet and is over 5 MiB, or has a possible secret, **does not block the sync and is not committed**: it stays only on this machine, goes into the brain's `.git/info/exclude` (it leaves `git status`), and the sync warns about it. The `cabecao:allow-secret` marker does not apply in that folder, because the ones writing there are agents.
+The files in `work/<project>/<task>/files/` (see [Work area](../guias/area-de-trabalho.md)) go through the same guard as `work_save`. A file that is not in git yet and has a control character in its name, is named like an AI client instruction file (`CLAUDE.md`, `AGENTS.md`...), is over 5 MiB, is in a binary format that is not media (archive, office document, PDF, executable, database), or has a possible secret **does not block the sync and is not committed**: it stays only on this machine, goes into the Cabeção block in the brain's `.git/info/exclude` (it leaves `git status`), and the sync warns about it, with the reason. The `cabecao:allow-secret` marker does not apply in that folder, because the ones writing there are agents.
 
 ```text
 $ cabecao sync
@@ -39,7 +39,7 @@ Recebidos: 0 commits · enviados: 4 · criados neste sync: 0
 Área de trabalho: arquivos de 1 tarefa fechada há mais de 30 dias apagados da árvore (continuam no histórico do git):
   work/_archive/atlas/migrar-o-rastreio/files (2 arquivos)
 Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):
-  work/atlas/relatorio/files/dump.sql: grande demais (13002342 bytes; o limite é 5242880 por arquivo)
+  work/atlas/relatorio/files/dump.sql: grande demais (12,4 MB; o limite é 5,0 MB por arquivo)
 ```
 
 Outside `files/`, nothing changes: a secret blocks the sync. And a file in `files/` that **is already** in git and comes to have a secret also blocks it, like any tracked file.

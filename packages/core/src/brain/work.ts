@@ -3,7 +3,7 @@
 // arquivos temporários.
 //
 //   work/<projeto>/<tarefa>/<tarefa>.md    a nota da tarefa (type: task), com seções de títulos fixos
-//   work/<projeto>/<tarefa>/files/...      arquivos de qualquer tipo, que vão para o git (com limite e scanner)
+//   work/<projeto>/<tarefa>/files/...      arquivos temporários; texto e mídia vão para o git (com limite e scanner)
 //   work/_archive/<projeto>/<tarefa>/...   tarefas fechadas; os arquivos saem da árvore depois do prazo (`workPrune`)
 //
 // Operações: `workStart` (abre ou retoma; sem tarefa e sem título, devolve a lista para escolher), `workSave` (o ponto
