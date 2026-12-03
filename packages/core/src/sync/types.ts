@@ -82,7 +82,6 @@ export interface SyncConflict {
   readonly reason?: string;
 }
 
-/** Onde o scanner achou um possível segredo. O segredo em si nunca aparece aqui. */
 /** Um arquivo temporário de tarefa que o sync deixou fora do git. */
 export interface SyncExcluded {
   readonly path: string;
@@ -91,6 +90,7 @@ export interface SyncExcluded {
   readonly detail: string;
 }
 
+/** Onde o scanner achou um possível segredo. O segredo em si nunca aparece aqui. */
 export interface SecretLocation {
   readonly path: string;
   readonly line: number;

@@ -39,6 +39,7 @@ O `init` não pergunta nada: cria o cérebro num repositório vazio, só baixa u
 | `cabecao patch <caminho>` | Troca um trecho exato de uma nota |
 | `cabecao relate <de> <tipo> <para>` | Liga duas notas com uma relação tipada |
 | `cabecao handoff` | Passagem de bastão para a próxima sessão |
+| `cabecao work start\|save\|close\|list\|prune` | Área de trabalho: abre ou retoma, grava o andamento, fecha e lista tarefas (as tools `work_start`, `work_save`, `work_close`) |
 | `cabecao graph "<nota>"` | Vizinhos de uma nota no grafo |
 | `cabecao facts` | Fatos e se valem numa data |
 | `cabecao ingest <arquivo>` | Registra uma fonte em `raw/` |

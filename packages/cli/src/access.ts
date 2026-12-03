@@ -34,6 +34,11 @@ export const COMMAND_ACCESS: Readonly<Record<string, AccessSpec>> = {
   patch: { access: 'memory', why: 'altera nota (espelha patch_page); regra, controle e raw/ só com confirmação' },
   relate: { access: 'memory', why: 'acrescenta relação (espelha relate)' },
   handoff: { access: 'memory', why: 'passagem de bastão (espelha handoff_save)' },
+  work: {
+    access: 'memory',
+    why: 'área de trabalho (espelha work_start, work_save e work_close; list só lê); prune é administração',
+    subcommands: { prune: 'admin' },
+  },
   ingest: { access: 'memory', why: 'registra fonte em raw/; agente só lê arquivo de dentro do cérebro' },
   forget: { access: 'memory', why: 'arquiva; agente só com o confirm_token, humano confirma no terminal' },
   consolidate: {

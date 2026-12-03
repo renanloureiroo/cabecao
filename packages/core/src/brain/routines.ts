@@ -115,7 +115,7 @@ export function consolidateRunRoutine(input: ConsolidateRunRoutineInput): string
     ]),
     '',
     ROUTINE_NOTICE,
-    'sync, undo, handoff_save, ingest e consolidate start ficam bloqueados nesta consolidação automática.',
+    'sync, undo, handoff_save, work_start, work_save, work_close, ingest e consolidate start ficam bloqueados nesta consolidação automática.',
     input.allowElevated === true
       ? 'O usuário liberou nesta consolidação as ações que pedem confirmação (--allow-elevated); mesmo assim, só altere regra, arquivo de controle ou raw/ se o material mostrar a necessidade, e cite cada uma no resumo.'
       : 'Regras, arquivos de controle, raw/ e trust: high ficam indisponíveis nesta consolidação automática: não há usuário para confirmar.',

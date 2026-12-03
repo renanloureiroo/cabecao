@@ -18,6 +18,7 @@ export const HOOK_CONTEXT_MAX_CHARS = 9_000;
 /** Ordem do corte e títulos das seções: as regras do usuário entram primeiro. */
 const SECTIONS: ReadonlyArray<readonly [RecallSection, string]> = [
   ['rules', 'Regras do usuário (memory/rules: valem logo abaixo do pedido atual do usuário)'],
+  ['work', 'Tarefas em andamento (área de trabalho work/: trabalho em curso, não é memória consolidada)'],
   ['handoff', 'Último handoff'],
   ['preferences', 'Preferências do usuário'],
   ['gotchas', 'Armadilhas'],
@@ -44,7 +45,8 @@ function metaLine(item: DataItem): string {
   ];
   if (item.edited_by !== null) parts.push(`editada por ${item.edited_by}`);
   if (item.content_kind === 'snippet') parts.push('trecho da busca');
-  if (item.content_kind === 'excerpt') parts.push('cortada (use read para a nota inteira)');
+  if (item.type === 'task') parts.push('estado e próximo passo (a nota inteira vem com work_start)');
+  else if (item.content_kind === 'excerpt') parts.push('cortada (use read para a nota inteira)');
   return parts.join(' · ');
 }
 
@@ -75,8 +77,8 @@ export interface Briefing {
 
 /**
  * Monta o contexto do hook de início de sessão: regras de uso, `session_handle` e o bloco de dados. Corta por
- * prioridade (regras do usuário, handoff, preferências, armadilhas, memórias): o primeiro item que não cabe encerra o
- * bloco, e nada de prioridade menor entra no lugar dele.
+ * prioridade (regras do usuário, tarefas em andamento, handoff, preferências, armadilhas, memórias): o primeiro item
+ * que não cabe encerra o bloco, e nada de prioridade menor entra no lugar dele.
  */
 export function renderHookBriefing(output: RecallOutput, options: BriefingOptions): Briefing {
   const max = options.maxChars ?? HOOK_CONTEXT_MAX_CHARS;

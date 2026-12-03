@@ -291,6 +291,41 @@ export function taskBriefing(body: string): string {
   return parts.join('\n\n');
 }
 
+// A linha de referência, logo abaixo do título: `Ticket: ATL-42 · Branch: feat/x`. O ticket e a branch moram no
+// frontmatter (e o ticket também em `aliases`), mas a busca por palavra-chave indexa o corpo, não `aliases`: sem esta
+// linha, procurar "ATL-42" não acharia a tarefa. Ela é refeita a partir do frontmatter a cada gravação.
+
+const REF_LINE_RE = /^(?:Ticket|Branch): /;
+
+/** Texto curto do frontmatter numa linha de Markdown, sem abrir link, código ou HTML. */
+const inlineText = (text: string): string => text.replace(/[[\]`<\\]/g, '\\$&');
+
+/** A linha de referência de uma tarefa, ou `null` sem ticket e sem branch. */
+export function taskRefLine(ticket: string | null | undefined, branch: string | null | undefined): string | null {
+  const parts: string[] = [];
+  if (ticket) parts.push(`Ticket: ${inlineText(ticket)}`);
+  if (branch) parts.push(`Branch: ${inlineText(branch)}`);
+  return parts.length === 0 ? null : parts.join(' · ');
+}
+
+/** Põe (ou troca, ou tira) a linha de referência no preâmbulo, logo abaixo do `# título`. */
+function setRefLine(body: TaskBody, line: string | null): void {
+  const preamble = body.preamble;
+  const at = preamble.findIndex((text) => REF_LINE_RE.test(text));
+  if (at !== -1) {
+    if (line === null) preamble.splice(at, 1);
+    else preamble[at] = line;
+    return;
+  }
+  if (line === null) return;
+  const title = preamble.findIndex((text) => /^ {0,3}#[ \t]/.test(text));
+  const where = title === -1 ? 0 : title + 1;
+  const block = title === -1 ? [line] : ['', line];
+  // uma linha em branco separa do texto à mão que já estivesse no preâmbulo
+  if ((preamble[where] ?? '').trim() !== '') block.push('');
+  preamble.splice(where, 0, ...block);
+}
+
 /** Primeira linha do `Próximo passo`, ou `null`. */
 function firstNextStep(body: string): string | null {
   const first = itemsOf(sectionOf(parseTaskBody(body), 'next'))[0];
@@ -1024,10 +1059,17 @@ interface BodyUpdate {
   readonly journal?: readonly string[];
   /** Linhas geradas da seção `Arquivos` (sempre regeneradas). */
   readonly files?: readonly string[];
+  /** A linha de referência (`taskRefLine`), refeita do frontmatter; `undefined` não mexe nela. */
+  readonly refLine?: string | null;
 }
+
+/** A linha de referência a partir do frontmatter da nota. */
+const refLineOf = (frontmatter: Readonly<Record<string, unknown>>): string | null =>
+  taskRefLine(textField(frontmatter, 'ticket'), textField(frontmatter, 'branch'));
 
 function updatedBody(current: string, update: BodyUpdate): string {
   const body = parseTaskBody(current);
+  if (update.refLine !== undefined) setRefLine(body, update.refLine);
   if (update.state !== undefined) setSection(body, 'state', update.state);
   for (const key of ['next', 'plan'] as const) {
     const list = update[key];
@@ -1210,10 +1252,12 @@ export async function workStart(ctx: BrainContext, input: WorkStartInput): Promi
       created: day,
       updated: day,
     };
-    const withGoal = renderTaskBody({
+    const parsed: TaskBody = {
       preamble: [`# ${title}`],
       sections: goal === undefined ? [] : [{ raw: `## ${LABEL_OF.get('goal')}`, key: 'goal', lines: goal }],
-    });
+    };
+    setRefLine(parsed, taskRefLine(ticket, branch));
+    const withGoal = renderTaskBody(parsed);
     created = { path, dir, slug, frontmatter, body: withGoal };
     const step: Prepared = {
       target: null,
@@ -1322,6 +1366,7 @@ export async function workSave(ctx: BrainContext, input: WorkSaveInput): Promise
       gotchas: lists.gotchas,
       journal: lists.done.map((text) => journalLine(ctx, now, text)),
       files: filesListing(files.listing),
+      refLine: refLineOf(read.note.frontmatter),
     });
     const changed = body !== read.note.body.replace(/\r\n/g, '\n');
     const provenance = changed ? agentEditProvenance(ctx, read.note.frontmatter) : null;
@@ -1400,6 +1445,7 @@ export async function workClose(ctx: BrainContext, input: WorkCloseInput): Promi
       state,
       journal: done.map((text) => journalLine(ctx, now, text)),
       files: filesListing(files.listing),
+      refLine: refLineOf(read.note.frontmatter),
     });
     finalBody = body;
     const provenance = agentEditProvenance(ctx, read.note.frontmatter);
@@ -1481,6 +1527,8 @@ export async function workClose(ctx: BrainContext, input: WorkCloseInput): Promi
       updated: day,
       closed_at: day,
       files_expire_at: expiresAt,
+      // a pasta já foi movida: o resumo leu o caminho antigo, então o próximo passo vem do corpo final
+      next_step: firstNextStep(finalBody),
     },
     files_skipped: files.skipped,
     consolidate: { findings: list('findings'), decisions: list('decisions'), gotchas: list('gotchas') },
@@ -1531,9 +1579,10 @@ async function pruneCandidates(ctx: BrainContext): Promise<{ record: TaskRecord;
   const out: { record: TaskRecord; tracked: Set<string> }[] = [];
   for (const record of records.sort((a, b) => (a.note.path < b.note.path ? -1 : 1))) {
     const filesDir = `${record.location.dir}/${WORK_FILES_DIR}`;
-    const tracked = await trackedFiles(ctx, filesDir);
-    const onDisk = (await lstat(absolute(ctx, filesDir)).catch(() => null)) !== null;
-    if (tracked.size > 0 || onDisk) out.push({ record, tracked });
+    // sem a pasta no disco não há o que apagar (um arquivo rastreado e apagado à mão sai pelo sync, como toda edição
+    // de fora): assim uma tarefa já limpa custa um `lstat`, e não um processo do git, a cada sync
+    if ((await lstat(absolute(ctx, filesDir)).catch(() => null)) === null) continue;
+    out.push({ record, tracked: await trackedFiles(ctx, filesDir) });
   }
   return out;
 }

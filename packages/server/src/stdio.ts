@@ -27,8 +27,8 @@ export interface StdioServerOptions {
   embeddings?: EmbeddingProvider;
   /**
    * Modo sem ninguém olhando, preso a uma consolidação (`cabecao mcp --consolidation <id>`): toda escrita vai com a
-   * sessão da consolidação e sync, undo, handoff_save, ingest e consolidate start são recusados (forget também, sem
-   * `allowForget`).
+   * sessão da consolidação e sync, undo, handoff_save, as tools da área de trabalho, ingest e consolidate start são
+   * recusados (forget também, sem `allowForget`).
    */
   unattended?: UnattendedOptions;
   /** Limite de uma mensagem JSON-RPC, em bytes. Padrão: `MAX_MESSAGE_BYTES` (10 MiB). Para testes. */

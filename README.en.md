@@ -111,7 +111,7 @@ In Claude Code, the plugin brings everything together (bundled server, briefing 
 - `sync` that never loses data: a conflict copy instead of an overwrite; automatic sync with `schedule`
 - Keyword search and, optionally, search by meaning with a local model; validity over time (`--as-of`)
 - Graph: wikilinks, typed relations, facts and unlinked mentions
-- MCP server with 17 tools, Claude Code plugin, Claude Desktop `.mcpb` package and skills for agents with a shell
+- MCP server with 20 tools, Claude Code plugin, Claude Desktop `.mcpb` package and skills for agents with a shell
 - Memory with a lifecycle: handoff, resolved duplicates, `lint`, `consolidate` (also with an agent on its own), `forget`
 - `undo` per operation or session; secret scanner; rules only with your explicit request
 - Obsidian with one command (`obsidian setup`); `upgrade` and `uninstall`

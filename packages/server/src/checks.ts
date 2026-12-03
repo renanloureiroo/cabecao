@@ -22,6 +22,9 @@ import type {
   StatusOutput,
   SyncOutput,
   UndoOutput,
+  WorkCloseOutput,
+  WorkSaveOutput,
+  WorkStartOutput,
   WriteOutput,
 } from '@cabecao/core';
 import type * as z from 'zod';
@@ -43,6 +46,7 @@ import type {
   lintOutput,
   rememberOutput,
 } from './schemas-lifecycle.ts';
+import type { workCloseOutput, workSaveOutput, workStartOutput } from './schemas-work.ts';
 import type { askOutput } from './tools-ask.ts';
 
 /** Tira o `readonly` em profundidade (o Zod infere listas e objetos mutáveis). */
@@ -93,6 +97,9 @@ export type OutputSchemasCoverCore = [
   Expect<Covers<RelateOutput, typeof relateOutput>>,
   Expect<Covers<RememberOutput, typeof rememberOutput>>,
   Expect<Covers<HandoffSaveOutput, typeof handoffSaveOutput>>,
+  Expect<Covers<WorkStartOutput, typeof workStartOutput>>,
+  Expect<Covers<WorkSaveOutput, typeof workSaveOutput>>,
+  Expect<Covers<WorkCloseOutput, typeof workCloseOutput>>,
   Expect<Covers<IngestOutput, typeof ingestOutput>>,
   Expect<Covers<LintOutput, typeof lintOutput>>,
   Expect<Covers<ForgetOutput, typeof forgetOutput>>,

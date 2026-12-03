@@ -1,4 +1,4 @@
-// As tools dos marcos 1 e 3 (as do marco 3 moram em `tools-graph.ts`). Cada uma é uma casca fina sobre a camada de operações do núcleo (`Brain`): valida a
+// As tools dos marcos 1 e 3 (as do marco 3 moram em `tools-graph.ts`; as da área de trabalho, em `tools-work.ts`). Cada uma é uma casca fina sobre a camada de operações do núcleo (`Brain`): valida a
 // forma da entrada (Zod), chama a operação e devolve a saída como veio. Nenhuma regra é reimplementada aqui.
 import type { Brain, ReadInput, SyncOutput } from '@cabecao/core';
 import type { McpServer, ServerContext, ToolAnnotations } from '@modelcontextprotocol/server';
@@ -36,6 +36,7 @@ import {
   registerLintTool,
   runConfirmable,
 } from './tools-lifecycle.ts';
+import { registerWorkTools } from './tools-work.ts';
 
 /** Roda o sync em outro processo (a CLI faz isso); recebe o `session_handle` do agente, se houver. */
 export type SyncRunner = (input: { session_handle?: string }) => Promise<SyncOutput>;
@@ -70,6 +71,9 @@ export const TOOL_NAMES = [
   'lint',
   'remember',
   'handoff_save',
+  'work_start',
+  'work_save',
+  'work_close',
   'write_page',
   'patch_page',
   'relate',
@@ -113,7 +117,7 @@ export function registerTools(server: McpServer, runtime: ServerRuntime): void {
     {
       title: 'Recall',
       description:
-        "Start-of-task briefing from the user's second brain: rules, latest handoff, preferences, gotchas and memories relevant to the task. Call it first. Returns a session_handle to pass to the write tools.",
+        "Start-of-task briefing from the user's second brain: rules, open tasks of the work area (the one on branch first), latest handoff, preferences, gotchas and memories relevant to the task. Call it first. Returns a session_handle to pass to the write tools.",
       inputSchema: recallInput,
       outputSchema: recallOutput,
       // gera um session_handle novo a cada chamada, mas não grava nada
@@ -184,6 +188,7 @@ export function registerTools(server: McpServer, runtime: ServerRuntime): void {
   );
 
   registerHandoffTool(server, run);
+  registerWorkTools(server, run);
 
   server.registerTool(
     'write_page',

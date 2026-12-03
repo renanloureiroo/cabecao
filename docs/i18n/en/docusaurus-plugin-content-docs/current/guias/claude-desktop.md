@@ -20,7 +20,7 @@ npx cabecao init git@github.com:you/my-brain.git
 2. Open the file with a double click, drag it onto the Claude Desktop window, or use **Settings → Extensions → Advanced settings → Install Extension**.
 3. On the configuration screen, choose the **brain folder** (the default is `~/cabecao`).
 
-Claude Desktop now has Cabeção's 17 tools (`recall`, `search`, `remember`, `sync`...). The usage rules come through the server instructions; there are no hooks as in the [Claude Code plugin](./claude-code.md), so sync happens when the agent calls the `sync` tool, when you run `cabecao sync`, or through [automatic sync](./sync-automatico.md).
+Claude Desktop now has Cabeção's 20 tools (`recall`, `search`, `remember`, `sync`...). The usage rules come through the server instructions; there are no hooks as in the [Claude Code plugin](./claude-code.md), so sync happens when the agent calls the `sync` tool, when you run `cabecao sync`, or through [automatic sync](./sync-automatico.md).
 
 :::warning[Not tested in the app]
 The package is built for every version and checked by the project's tests (manifest conforming to the MCPB 0.3 specification, contents checked, and the server starts from the extracted package the way the app would start it); the manifest has also passed the official `mcpb validate` tool. **Installing it in the real Claude Desktop has not been tested yet.** If something goes wrong, use the path below and tell us in an [issue](https://github.com/renanloureiroo/cabecao/issues).

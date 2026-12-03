@@ -102,6 +102,9 @@ export const recallInput = z.object({
     .min(1)
     .describe('Approximate token budget for the briefing (default 2000).')
     .exactOptional(),
+  branch: shortText()
+    .describe('Git branch of the working folder: the open task tied to it comes first in work.')
+    .exactOptional(),
 });
 
 export const recallOutput = z.object({
@@ -377,6 +380,16 @@ export const syncOutput = z.object({
   ),
   excluded: z
     .array(z.object({ path: z.string(), reason: z.enum(['too_large', 'secret']), detail: z.string() }))
+    .exactOptional(),
+  // só pela CLI (`cabecao sync`, que a tool usa em outro processo): os arquivos de tarefas fechadas apagados antes
+  pruned: z
+    .array(
+      z.object({
+        task: z.object({ id: z.string(), title: z.string(), slug: z.string(), project: z.string(), path: z.string() }),
+        path: z.string(),
+        files: z.number(),
+      }),
+    )
     .exactOptional(),
   attempts: z.number(),
   ms: z.number(),

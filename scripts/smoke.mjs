@@ -38,6 +38,7 @@ const COMMAND_NAMES = [
   'patch',
   'relate',
   'handoff',
+  'work',
   'obsidian',
   'export',
   'upgrade',

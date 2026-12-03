@@ -34,6 +34,7 @@ const COMMANDS = [
   'patch',
   'relate',
   'handoff',
+  'work',
   'obsidian',
   'export',
   'upgrade',

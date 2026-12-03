@@ -47,6 +47,12 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   patch: ['cabecao patch wiki/concepts/idempotencia.md --old "versão antiga" --new "versão nova"'],
   relate: ['cabecao relate "Projeto Atlas" uses SQS'],
   handoff: ['cabecao handoff --session <id> --done "migrei 2 consumidores" --next "migrar o faturamento"'],
+  work: [
+    'cabecao work start --session <id> --scope project:atlas --title "Migrar o rastreio" --ticket ATL-42',
+    'cabecao work save --session <id> --state "Metade migrada" --done "migrei o faturamento" --next "migrar a auditoria"',
+    'cabecao work close --session <id> --state "Tudo migrado"',
+    'cabecao work list --scope project:atlas',
+  ],
   undo: ['cabecao undo', 'cabecao undo --list', 'cabecao undo --op 01M7AKWKSKNEWJ4XXPNDP69ZEV'],
   lint: ['cabecao lint', 'cabecao lint --rule broken_link --rule orphan_note'],
   ingest: [
@@ -89,7 +95,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
 export const GROUPS: readonly { readonly title: string; readonly commands: readonly string[] }[] = [
   {
     title: 'Uso diário',
-    commands: ['status', 'sync', 'search', 'ask', 'recall', 'read', 'remember', 'handoff', 'undo'],
+    commands: ['status', 'sync', 'search', 'ask', 'recall', 'read', 'remember', 'handoff', 'work', 'undo'],
   },
   {
     title: 'Configuração',

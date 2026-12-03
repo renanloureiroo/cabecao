@@ -138,7 +138,7 @@ describe('work_start', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(out.files_dir).toBe(join(brain.root, ...FILES.split('/')));
     expect(existsSync(out.files_dir ?? '')).toBe(true);
     expect(out.note?.content).toBe(
-      '# Migrar o rastreio\n\n## Objetivo\n\nLer as mensagens do rastreio em lote.\n\\# isto não é título\n',
+      '# Migrar o rastreio\n\nTicket: ATL-42 · Branch: feat/rastreio\n\n## Objetivo\n\nLer as mensagens do rastreio em lote.\n\\# isto não é título\n',
     );
     expect(await commitCount(dir)).toBe(commits + 1);
     const text = await readText(dir, TASK);
@@ -165,6 +165,39 @@ describe('work_start', { timeout: TEST_TIMEOUT_MS }, () => {
     expect((await brain.read({ path: TASK })).note.type).toBe('task');
     const hits = await brain.search({ query: 'rastreio', types: ['task'] });
     expect(hits.hits.map((hit) => hit.path)).toEqual([TASK]);
+  });
+
+  it('a busca pelo ticket acha a tarefa: a linha de referência no corpo é refeita do frontmatter a cada gravação', async () => {
+    const { dir, brain, session } = await withTask();
+    const found = await brain.search({ query: 'ATL-42', mode: 'keyword' });
+    expect(found.hits.map((hit) => hit.path)).toContain(TASK);
+    expect((await brain.search({ query: 'ATL-42', types: ['task'] })).hits.map((hit) => hit.path)).toEqual([TASK]);
+
+    // o usuário troca o ticket à mão no frontmatter e apaga a linha: a próxima gravação refaz a linha
+    const text = await readText(dir, TASK);
+    await writeFile(
+      join(dir, ...TASK.split('/')),
+      text.replace('ticket: ATL-42', 'ticket: ATL-77').replace('Ticket: ATL-42 · Branch: feat/rastreio\n\n', ''),
+    );
+    await git(dir, ['commit', '--quiet', '-am', 'edição à mão']);
+    await brain.workSave({ session_handle: session, state: 'Andando.' });
+    const saved = (await brain.read({ path: TASK })).note.content;
+    expect(saved.startsWith('# Migrar o rastreio\n\nTicket: ATL-77 · Branch: feat/rastreio\n\n## Objetivo')).toBe(true);
+    expect(saved.match(/^Ticket: /gm)).toHaveLength(1);
+    expect((await brain.search({ query: 'ATL-77', types: ['task'] })).hits.map((hit) => hit.path)).toEqual([TASK]);
+
+    // sem ticket nem branch, não há linha
+    const plain = await brain.workStart({ session_handle: session, scope: 'project:atlas', title: 'Sem ticket' });
+    expect(plain.note?.content).toBe('# Sem ticket\n');
+    // ticket com caracteres de Markdown não vira link nem código
+    const odd = await brain.workStart({
+      session_handle: session,
+      scope: 'global',
+      title: 'Ticket estranho',
+      ticket: '[[Projeto Atlas]]',
+      branch: 'feat/`x`',
+    });
+    expect(odd.note?.content).toContain('Ticket: \\[\\[Projeto Atlas\\]\\] · Branch: feat/\\`x\\`');
   });
 
   it('retoma pelo ticket, pela branch, pelo slug, pelo id e pelo título, sem gravar nada', async () => {
@@ -284,6 +317,8 @@ describe('work_save', { timeout: TEST_TIMEOUT_MS }, () => {
     expect((await brain.read({ path: TASK })).note.content).toBe(
       [
         '# Migrar o rastreio',
+        '',
+        'Ticket: ATL-42 · Branch: feat/rastreio',
         '',
         '## Objetivo',
         '',

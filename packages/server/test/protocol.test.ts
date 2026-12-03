@@ -83,7 +83,7 @@ describe.each(GENERATIONS)('geração %s', (generation) => {
         expect(typeof annotations.idempotentHint, tool.name).toBe('boolean');
       }
       const byName = new Map(tools.map((tool) => [tool.name, tool]));
-      expect(TOOL_NAMES).toHaveLength(17);
+      expect(TOOL_NAMES).toHaveLength(20);
       for (const name of ['recall', 'search', 'read', 'status', 'lint']) {
         expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(true);
         expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(false);
@@ -98,6 +98,13 @@ describe.each(GENERATIONS)('geração %s', (generation) => {
       }
       expect(byName.get('forget')?.inputSchema.required?.sort()).toEqual(['id', 'reason']);
       expect(byName.get('handoff_save')?.inputSchema.required).toEqual(['session_handle']);
+      for (const name of ['work_start', 'work_save', 'work_close']) {
+        expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(false);
+      }
+      expect(byName.get('work_save')?.annotations?.destructiveHint).toBe(false);
+      expect(byName.get('work_start')?.inputSchema.required?.sort()).toEqual(['scope', 'session_handle']);
+      expect(byName.get('work_save')?.inputSchema.required).toEqual(['session_handle']);
+      expect(byName.get('work_close')?.inputSchema.required).toEqual(['session_handle']);
       expect(Object.keys(byName.get('forget')?.inputSchema.properties ?? {})).not.toContain('userConfirmed');
       for (const name of ['write_page', 'patch_page', 'undo', 'forget', 'consolidate']) {
         expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(true);
@@ -109,9 +116,10 @@ describe.each(GENERATIONS)('geração %s', (generation) => {
       expect(byName.get('patch_page')?.inputSchema.required?.sort()).toEqual(['new', 'old', 'path']);
       expect(Object.keys(byName.get('remember')?.inputSchema.properties ?? {})).toContain('session_handle');
       // a lista inteira ocupa contexto do agente: fica de olho no tamanho. Medido: 36.741 caracteres com as 12 tools
-      // dos marcos 1 a 3, 52.373 com as 17 do marco 4 e cerca de 56 mil com a confirmação da decisão 37 (confirm_token
-      // em 5 tools e os campos da confirmação nas saídas)
-      expect(JSON.stringify(tools).length).toBeLessThan(58_000);
+      // dos marcos 1 a 3, 52.373 com as 17 do marco 4, cerca de 56 mil com a confirmação da decisão 37 (confirm_token
+      // em 5 tools e os campos da confirmação nas saídas) e 69.622 com as 3 da área de trabalho (cerca de 4 mil cada,
+      // na média das outras)
+      expect(JSON.stringify(tools).length).toBeLessThan(72_000);
       await server.stop();
     },
     TEST_TIMEOUT_MS,

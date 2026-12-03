@@ -1,6 +1,6 @@
 ---
 title: MCP server
-description: The 17 tools, the prompts, the resources, and the instructions of the Cabeção MCP server, with what an agent can and cannot do.
+description: The 20 tools, the prompts, the resources, and the instructions of the Cabeção MCP server, with what an agent can and cannot do.
 sidebar_position: 2
 ---
 
@@ -34,6 +34,9 @@ Para uma pergunta que pede síntese de várias notas, `ask` devolve uma resposta
 | [`lint`](#lint) | Report of problems, by rules | No |
 | [`remember`](#remember) | Saves a memory, handling duplicates and contradictions | Yes |
 | [`handoff_save`](#handoff_save) | Handoff to the next session | Yes |
+| [`work_start`](#work_start) | Opens or resumes a task in the work area (or lists the open ones) | Only when creating |
+| [`work_save`](#work_save) | Checkpoint of the task, with its temporary files | Yes |
+| [`work_close`](#work_close) | Closes and archives the task, and returns what may become memory | Yes |
 | [`write_page`](#write_page) | Creates, overwrites, or appends to a note | Yes |
 | [`patch_page`](#patch_page) | Replaces an exact passage of a note | Yes |
 | [`relate`](#relate) | Adds a typed relation between two notes | Yes |
@@ -113,7 +116,7 @@ Errors arrive as a tool result with `isError: true` and a JSON in the text (here
 
 ## recall
 
-Briefing at the start of the task: rules, the latest handoff, preferences, gotchas, and memories related to the task. It returns the `session_handle` for writes.
+Briefing at the start of the task: rules, the tasks in progress in the work area, the latest handoff, preferences, gotchas, and memories related to the task. It returns the `session_handle` for writes.
 
 **Input**
 
@@ -122,10 +125,11 @@ Briefing at the start of the task: rules, the latest handoff, preferences, gotch
 | `task` | text (up to 4,000 characters) | Required. What the agent is going to do |
 | `scope` | text | `global` or `project:<nome>` |
 | `budget_tokens` | integer | Approximate budget for the briefing (default: 2000) |
+| `branch` | text | Git branch of the working folder: the open task tied to it comes first in `work` |
 
-**Output:** `session_handle`, `task`, `scope`, `rules`, `handoff` (or `null`), `handoff_seen` (when the same handoff was already delivered to another session on this machine and nobody saved a new one: the date and the session; otherwise `null`), `preferences`, `gotchas`, `memories`, `priority` (the cut order: rules, handoff, preferences, gotchas, memories), `budget_tokens`, `used_tokens`, `truncated`, `omitted`, and `next_step`.
+**Output:** `session_handle`, `task`, `scope`, `rules`, `work` (the open tasks of the work area in the requested scopes, updated in the last 30 days, at most 3, the one on `branch` first; only their `Estado` (state) and `Próximo passo` (next step) come, with `content_kind: "excerpt"`), `handoff` (or `null`), `handoff_seen` (when the same handoff was already delivered to another session on this machine and nobody saved a new one: the date and the session; otherwise `null`), `preferences`, `gotchas`, `memories`, `priority` (the cut order: rules, tasks, handoff, preferences, gotchas, memories), `budget_tokens`, `used_tokens`, `truncated`, `omitted`, and `next_step`.
 
-Only `type: rule` notes in `memory/rules/` with `origin: human`, or written by an agent with the user's confirmation (`approved_by: user`), count as rules. Expired items are left out. The handoff is the latest current one; with `scope: project:<name>`, the project's own comes before the global one. When the budget runs out, the rest is cut in `priority` order, and `omitted` says how many. Excerpt from a real response, with the items shortened:
+Only `type: rule` notes in `memory/rules/` with `origin: human`, or written by an agent with the user's confirmation (`approved_by: user`), count as rules. Expired items are left out, and a task that went into `work` is not repeated in `memories`. The handoff is the latest current one; with `scope: project:<name>`, the project's own comes before the global one. When the budget runs out, the rest is cut in `priority` order, and `omitted` says how many. Excerpt from a real response, with the items shortened:
 
 ```json
 {
@@ -444,6 +448,151 @@ The handoff from one session to the next. In a single commit, it writes the hand
 }
 ```
 
+## work_start
+
+Opens or resumes a task in the **work area**: work in progress that goes on beyond one answer, across sessions and across agents. Each task is a folder `work/<project>/<task>/` (the `global` scope uses the `_global` folder) with the task note (`type: task`) and the `files/` folder, for temporary files of any kind, which go to git.
+
+1. Looks for an **open** task in the scope: by `task`; without it, by `ticket`; without that, by `branch`. Found one: returns the task (`status: "resumed"`) **without writing anything**.
+2. Found none and `title` came: creates the task in one commit (`status: "created"`), with the ticket and the branch in the frontmatter and in a line right below the title (`Ticket: ATL-42 · Branch: feat/x`), so that search finds the task by its ticket.
+3. Found none and no `title`: writes nothing and returns `status: "choose"` with the scope's open tasks in `tasks` (title, slug, branch, ticket, `updated`, and the first line of the next step). More than one task matched the request: also `choose`, with the ones that matched.
+
+On `resumed` and `created`, the task becomes this session's **active task** on this machine (local state in `.cabecao/`, outside git): `work_save` and `work_close` with the same `session_handle` do not need `task`.
+
+**Input**
+
+| Field | Type | |
+| --- | --- | --- |
+| `session_handle` | text | Required. The one `recall` returned |
+| `scope` | text | Required. `project:<name>` or `global`; `project:_global` and `project:_archive` are reserved |
+| `task` | text (up to 200 characters) | The task to resume: slug, id, or title |
+| `title` | text (up to 200 characters) | Title of a new task |
+| `goal` | text (up to 4,000 characters) | Goal of the new task |
+| `branch` | text (up to 200 characters) | Git branch: resumes the task tied to it; saved in a new task |
+| `ticket` | text (up to 200 characters) | Ticket, such as `ATL-42`: resumes the task tied to it; in a new task, it also goes to `aliases` |
+
+**Output:** `status` (`resumed`, `created`, or `choose`), `task` (the task: `id`, `title`, `slug`, `project`, `scope`, `path`, `status`, `branch`, `ticket`, `created`, `updated`, `closed_at`, `files_expire_at`, and `next_step`, the first line of the next step), `note` (the whole note, as in `read`), `files` (the files in `files/` on disk: `path`, `name`, and `bytes`, up to 500), `files_truncated`, `files_dir` (the **absolute** path of the `files/` folder, created if missing), `path`, `tasks` (on `choose`), `op` and `commit` (on `created`), `warnings`, `next_step`, and the `data_notice`. A real creation, with the `data_notice` and the absolute path shortened (the texts the Cabeção writes in the note and in `next_step` are in Portuguese):
+
+```json
+{
+  "data_notice": "...",
+  "status": "created",
+  "task": {
+    "id": "01M78D29VJGAPW7K1ZCYDS2PMN",
+    "title": "Migrar o rastreio",
+    "slug": "migrar-o-rastreio",
+    "project": "atlas",
+    "scope": "project:atlas",
+    "path": "work/atlas/migrar-o-rastreio/migrar-o-rastreio.md",
+    "status": "open",
+    "branch": "feat/rastreio",
+    "ticket": "ATL-42",
+    "created": "2026-11-12",
+    "updated": "2026-11-12",
+    "closed_at": null,
+    "files_expire_at": null,
+    "next_step": null
+  },
+  "note": {
+    "path": "work/atlas/migrar-o-rastreio/migrar-o-rastreio.md",
+    "type": "task",
+    "content_kind": "note",
+    "content": "# Migrar o rastreio\n\nTicket: ATL-42 · Branch: feat/rastreio\n\n## Objetivo\n\nLer as mensagens do rastreio em lote.\n",
+    "...": "..."
+  },
+  "files": [],
+  "files_truncated": 0,
+  "files_dir": "/Users/you/cabecao/work/atlas/migrar-o-rastreio/files",
+  "path": "work/atlas/migrar-o-rastreio/migrar-o-rastreio.md",
+  "tasks": [],
+  "op": "01M8WS936BMBJ3SDCD11YDHGA5",
+  "commit": "ac59e44097a3bb99592c9d58715b3df62dc258c9",
+  "warnings": [],
+  "next_step": "Trabalhe na tarefa e grave o andamento com work_save (state, done, next, findings, decisions, gotchas) a cada avanço relevante, passando o session_handle; arquivos temporários vão na pasta files_dir. Ao terminar, work_close e remember do que for durável."
+}
+```
+
+## work_save
+
+The task's checkpoint, in a single commit. The note has sections with fixed titles (in Portuguese), and each field touches one of them:
+
+| Field | Section | How |
+| --- | --- | --- |
+| `state` | `Estado` (state) | Replaces |
+| `next` | `Próximo passo` (next step) | Replaces |
+| `plan` | `Plano` (plan) | Replaces |
+| `findings` | `Descobertas` (findings) | Appends (a repeated line is ignored; up to 200 items, the oldest go) |
+| `decisions` | `Decisões` (decisions) | Appends, likewise |
+| `gotchas` | `Armadilhas` (gotchas) | Appends, likewise |
+| `done` | `Diário` (journal) | One line per item, `YYYY-MM-DD HH:MM · agent:<client> · <text>` (up to 300 lines, the oldest go) |
+
+The `Arquivos` (files) section is generated: the list of what is in `files/`, with the size. An empty section does not show, and the sections you wrote by hand (in Obsidian, for example) stay where they are. The ticket and branch line is rebuilt from the frontmatter.
+
+The same commit takes the files in `files/` that changed on disk (new, changed, and deleted) and the ones sent in `files`. A file over 5 MiB, with a possible secret (the agent-side scanner, without the `cabecao:allow-secret` marker), or named like an AI client instruction file (`CLAUDE.md`, `AGENTS.md`...) **does not go into the commit**: it stays only on this machine's disk, goes to the brain's `.git/info/exclude`, and shows up in `files_skipped`. The note and the other files are saved normally. With no change at all, there is no commit (`changed: false`).
+
+**Input:** `session_handle` (required); `task` (slug, id, title, or `project/slug`; optional after a `work_start` in this session) and `scope` (only to tell apart `task` across projects); and at least one of: `state` (up to 4,000 characters; lines starting with `#` do not open a section), `done`, `next`, `plan`, `findings`, `decisions`, `gotchas` (lists of up to 200 items of up to 2,000 characters, one line each), and `files` (up to 100 text files `{ name, content }`, `name` relative inside `files/`, without `..`, and `content` up to 1,000,000 characters; it is for clients without disk access: with access, write straight into `files_dir`).
+
+**Output:** `op`, `commit` (`null` with no change), `changed`, `task` (`id`, `title`, `slug`, `project`, `path`), `files_committed` (the files in `files/` that went into the commit), `files_skipped` (`path`, `reason`: `too_large`, `secret`, `instruction_file`, or `unreadable`, and `detail`, never the secret), `files` (what the `Arquivos` section lists now), `warnings`, and `next_step`. A real example:
+
+```json
+{
+  "op": "01M8WS93CGXQFJAVM91ATBZ1M8",
+  "commit": "0918e66fb3a087a03eeae47b95afa7b28eff7f28",
+  "changed": true,
+  "task": {
+    "id": "01M78D29VJGAPW7K1ZCYDS2PMN",
+    "title": "Migrar o rastreio",
+    "slug": "migrar-o-rastreio",
+    "project": "atlas",
+    "path": "work/atlas/migrar-o-rastreio/migrar-o-rastreio.md"
+  },
+  "files_committed": ["work/atlas/migrar-o-rastreio/files/lote.csv"],
+  "files_skipped": [],
+  "files": [{ "path": "work/atlas/migrar-o-rastreio/files/lote.csv", "name": "files/lote.csv", "bytes": 13 }],
+  "warnings": [],
+  "next_step": "Gravado. Continue e grave de novo a cada avanço relevante; para desfazer, undo({ op: \"01M8WS93CGXQFJAVM91ATBZ1M8\" })."
+}
+```
+
+With no open task that matches, the error is `not_found`, with the hint to call `work_start`.
+
+## work_close
+
+Closes the task in a single commit: applies `state` and `done` as in `work_save`, sets `valid_until` (today) and `expires_at` (today + 30 days) on the note, and moves the folder to `work/_archive/<project>/<task>/`. The task leaves `recall`, search, and the catalog, and the session's active task is forgotten. The files in `files/` go along and leave the tree 30 days later, in the cleanup `cabecao sync` does (they stay in the git history). `undo` with the `op` brings the task back to the open folder.
+
+The Cabeção has no LLM: the output brings in `consolidate` the note's findings, decisions, and gotchas, and `next_step` asks the agent to save with `remember` what is durable.
+
+**Input:** `session_handle` (required); `task` and `scope`, as in `work_save`; `state` (the final state) and `done`.
+
+**Output:** `op`, `commit`, `task` (the task, now with `status: "closed"`, `path` in the archive, `closed_at`, and `files_expire_at`), `files_skipped`, `consolidate` (`findings`, `decisions`, `gotchas`), `warnings`, `next_step`, and the `data_notice`. A real example, with the `data_notice` shortened:
+
+```json
+{
+  "data_notice": "...",
+  "op": "01M8WS93MP0M4PXHAH2AQMPH2E",
+  "commit": "fbe4ff06bb37472176aad670e01be9bfd884e89e",
+  "task": {
+    "id": "01M78D29VJGAPW7K1ZCYDS2PMN",
+    "title": "Migrar o rastreio",
+    "slug": "migrar-o-rastreio",
+    "project": "atlas",
+    "path": "work/_archive/atlas/migrar-o-rastreio/migrar-o-rastreio.md",
+    "scope": "project:atlas",
+    "status": "closed",
+    "branch": "feat/rastreio",
+    "ticket": "ATL-42",
+    "created": "2026-11-12",
+    "updated": "2026-11-12",
+    "closed_at": "2026-11-12",
+    "files_expire_at": "2026-12-12",
+    "next_step": null
+  },
+  "files_skipped": [],
+  "consolidate": { "findings": ["O lote máximo do SQS é 10."], "decisions": [], "gotchas": [] },
+  "warnings": [],
+  "next_step": "Tarefa fechada e arquivada em work/_archive/atlas/migrar-o-rastreio/migrar-o-rastreio.md; os arquivos de files/ saem da árvore depois de 2026-12-12. Agora grave com remember o que for durável das listas em \"consolidate\" (preferências, decisões com o porquê, armadilhas), uma memória por assunto; o resto fica no histórico da tarefa. Para desfazer o fechamento, undo({ op: \"01M8WS93MP0M4PXHAH2AQMPH2E\" })."
+}
+```
+
 ## write_page
 
 Creates, overwrites, or appends to a note by path.
@@ -556,7 +705,7 @@ Syncs with the remote: commits outside edits, receives, pushes, and updates the 
 
 **Input:** `session_handle` (optional).
 
-**Output:** `status` (`ok`, `busy`, `blocked`, `offline`, or `error`), `message`, `pulled`, `pushed`, `committed`, `conflicts`, `changed_paths`, `secrets` (file, line, column, and rule, never the value), `attempts`, `ms`, `branch`, `remote`, `integration`, `reason`, `remote_error`, `recovered`, `config_problem`, `index` (the semantic search vectors in the index branch: received, computed, pushed, pending; `null` when it does not take part), and `next_step`.
+**Output:** `status` (`ok`, `busy`, `blocked`, `offline`, or `error`), `message`, `pulled`, `pushed`, `committed`, `conflicts`, `changed_paths`, `secrets` (file, line, column, and rule, never the value), `excluded` (task temporary files, in `work/**/files/`, left out of git for being over 5 MiB or having a possible secret: they stay only on this machine, without blocking the sync), `pruned` (when the cleanup that runs before the sync deleted the `files/` folder of tasks closed more than 30 days ago: the task, the folder, and how many files were in git), `attempts`, `ms`, `branch`, `remote`, `integration`, `reason`, `remote_error`, `recovered`, `config_problem`, `index` (the semantic search vectors in the index branch: received, computed, pushed, pending; `null` when it does not take part), and `next_step`.
 
 ## consolidate
 
@@ -568,7 +717,7 @@ Maintenance where the agent does the reasoning and Cabeção takes care of safet
 
 Either way, `undo({ session: "<consolidation_id>" })` undoes the whole consolidation.
 
-When it is `cabecao consolidate --run` that calls the agent, the server starts tied to the consolidation (`cabecao mcp --consolidation <id>`): `start` was already done by the CLI, every write goes with the id as its session, and `sync`, `undo`, `handoff_save`, `ingest`, a second `start`, and (without `--allow-forget`) `forget` come back with the `human_only` error. See [Consolidate with an agent](../guias/consolidar-com-agente.md).
+When it is `cabecao consolidate --run` that calls the agent, the server starts tied to the consolidation (`cabecao mcp --consolidation <id>`): `start` was already done by the CLI, every write goes with the id as its session, and `sync`, `undo`, `handoff_save`, `work_start`, `work_save`, `work_close`, `ingest`, a second `start`, and (without `--allow-forget`) `forget` come back with the `human_only` error. See [Consolidate with an agent](../guias/consolidar-com-agente.md).
 
 **Input:** `action` (`start` or `finish`); in `start`, `scope`; in `finish`, `consolidation_id` and `title` (the commit label).
 
@@ -658,6 +807,6 @@ Read-only:
 | `conflict` | The note changed during the operation, or the undo cannot apply without a conflict. Nothing was changed |
 | `locked` | Another process held the lock for too long. Nothing was changed |
 | `nothing_to_undo` / `already_undone` | Nothing to undo, or the operation was already undone |
-| `human_only` | Only the user, through the CLI at the terminal: changing the embeddings model, compacting the index branch; in the server of an unattended consolidation, also `sync`, `undo`, `handoff_save`, `ingest`, a second `start` and, without `--allow-forget`, `forget` |
+| `human_only` | Only the user, through the CLI at the terminal: changing the embeddings model, compacting the index branch; in the server of an unattended consolidation, also `sync`, `undo`, `handoff_save`, `work_start`, `work_save`, `work_close`, `ingest`, a second `start` and, without `--allow-forget`, `forget` |
 | `git_failed` / `index_failed` | Unexpected git failure, or the local database did not open |
 | `internal_error` | Unexpected server error; check with `status` or `read` whether the operation happened before retrying |

@@ -16,6 +16,29 @@ import type { CommandContext, CommandResult } from '../types.ts';
 export const HOOK_BUDGET_TOKENS = 4_000;
 /** Prazo do modo hook inteiro. Passou disso, a sessão segue sem o briefing (o hook do plugin tem prazo próprio). */
 export const HOOK_DEADLINE_MS = 5_000;
+/** Prazo do `git rev-parse` que descobre a branch da pasta do projeto. */
+export const HOOK_BRANCH_TIMEOUT_MS = 1_000;
+
+/** Nome de branch aceito vindo do git: uma linha curta, sem caractere de controle nem espaço. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: é justamente o que a validação recusa
+const BRANCH_RE = /^[^\u0000-\u0020\u007f]{1,200}$/;
+
+/**
+ * A branch atual da pasta do projeto (`git rev-parse --abbrev-ref HEAD`, com prazo curto), ou `null`: fora de um
+ * repositório, em HEAD solto ("HEAD"), sem git ou em qualquer erro. Nunca lança.
+ */
+export async function currentBranch(ctx: Pick<CommandContext, 'exec'>, dir: string): Promise<string | null> {
+  try {
+    const result = await ctx.exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+      cwd: dir,
+      timeoutMs: HOOK_BRANCH_TIMEOUT_MS,
+    });
+    const branch = result.code === 0 ? result.stdout.trim() : '';
+    return branch !== 'HEAD' && BRANCH_RE.test(branch) ? branch : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface RecallDeps {
   deadlineMs: number;
@@ -31,6 +54,7 @@ const DEFAULT_DEPS: RecallDeps = {
 function count(output: RecallOutput): number {
   return (
     output.rules.length +
+    output.work.length +
     (output.handoff === null ? 0 : 1) +
     output.preferences.length +
     output.gotchas.length +
@@ -56,17 +80,20 @@ async function hookBriefing(ctx: CommandContext, deps: RecallDeps): Promise<Brie
   return withBrain(ctx, root, async (brain: Brain) => {
     const project = await projectOf(cwd, { brainRoot: brain.root, home });
     const task = project?.name ?? 'início de sessão';
+    // a tarefa aberta ligada à branch da pasta vem primeiro na seção de tarefas
+    const branch = project === null ? null : await currentBranch(ctx, project.root);
+    const base = { task, budget_tokens: HOOK_BUDGET_TOKENS, ...(branch === null ? {} : { branch }) };
     let output: RecallOutput;
     let scopeNote: string;
     if (project === null) {
-      output = await brain.recall({ task, budget_tokens: HOOK_BUDGET_TOKENS });
+      output = await brain.recall(base);
       scopeNote = 'todos os escopos (a pasta da sessão não é de um projeto)';
     } else {
       const scope = `project:${project.slug}`;
-      output = await brain.recall({ task, scope, budget_tokens: HOOK_BUDGET_TOKENS });
+      output = await brain.recall({ ...base, scope });
       scopeNote = `${scope}, pela pasta "${project.name}" (inclui o global)`;
       if (count(output) === 0) {
-        output = await brain.recall({ task, budget_tokens: HOOK_BUDGET_TOKENS });
+        output = await brain.recall(base);
         scopeNote = `todos os escopos (nada em ${scope} nem no global)`;
       }
     }
@@ -132,12 +159,14 @@ export async function runRecall(ctx: CommandContext, deps: RecallDeps = DEFAULT_
   const task = ctx.positionals.join(' ').trim();
   if (task === '') throw new UsageError('diga a tarefa: cabecao recall "<tarefa>"');
   const scope = typeof ctx.values.scope === 'string' ? ctx.values.scope : undefined;
+  const branch = typeof ctx.values.branch === 'string' ? ctx.values.branch : undefined;
   const budget = budgetOf(ctx.values.budget);
   const root = await resolveBrain(ctx);
   const output = await withBrain(ctx, root, (brain) =>
     brain.recall({
       task,
       ...(scope === undefined ? {} : { scope }),
+      ...(branch === undefined ? {} : { branch }),
       ...(budget === undefined ? {} : { budget_tokens: budget }),
     }),
   );

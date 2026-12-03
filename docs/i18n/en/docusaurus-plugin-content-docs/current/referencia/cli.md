@@ -100,7 +100,7 @@ The five cases, with the output of each one, are in [Create or connect a brain](
 
 ## cabecao status
 
-Notes by type, broken links, the sync state, and pending conflicts.
+Notes by type, open tasks in the work area, broken links, the sync state, and pending conflicts.
 
 ```text
 cabecao status
@@ -109,7 +109,8 @@ cabecao status
 ```text
 $ cabecao status
 Cérebro: ~/cabecao (máquina notebook, esquema 1)
-Notas: 25 (concept 2, decision 2, entity 6, episode 1, fact 4, gotcha 1, handoff 1, preference 1, procedure 1, rule 1, source 1, synthesis 1, sem tipo 2) · 1 arquivada · 2 sem id (fontes ou notas soltas)
+Notas: 26 (concept 2, decision 2, entity 6, episode 1, fact 4, gotcha 1, handoff 1, preference 1, procedure 1, rule 1, source 1, synthesis 1, task 1, sem tipo 2) · 1 arquivada · 2 sem id (fontes ou notas soltas)
+Tarefas abertas na área de trabalho: 1 ("cabecao work list" mostra)
 Links quebrados: 1
 Sync: branch main ↔ origin/main (git@github.com:voce/atlas.git)
   Último sync: nunca
@@ -130,7 +131,7 @@ Saúde: ok
 The brain's briefing for a task: what the agent receives at the start of it.
 
 ```text
-cabecao recall "<task>" [--scope <scope>] [--budget <tokens>]
+cabecao recall "<task>" [--scope <scope>] [--branch <b>] [--budget <tokens>]
 cabecao recall --hook
 ```
 
@@ -138,10 +139,11 @@ cabecao recall --hook
 | --- | --- |
 | `"<task>"` | What is about to be done; it is the query for the relevant memories |
 | `--scope <scope>` | `global` or `project:<name>` (which also includes global). Default: all |
+| `--branch <b>` | Git branch: the open task tied to it comes first (`--hook` finds it by itself) |
 | `--budget <tokens>` | Approximate size of the briefing, from 100 to 50000 (default: 2000) |
 | `--hook` | Claude Code hook mode (see below) |
 
-It shows, in this order of priority, your rules (`memory/rules`), the latest handoff, preferences, gotchas, and the memories that match the task, plus a new `session_handle`. It only reads: nothing is written. With `--json`, it returns the same output as the `recall` tool.
+It shows, in this order of priority, your rules (`memory/rules`), the tasks in progress in the work area (for each, the state and the next step; see [`cabecao work`](#cabecao-work)), the latest handoff, preferences, gotchas, and the memories that match the task, plus a new `session_handle`. It only reads: nothing is written. With `--json`, it returns the same output as the `recall` tool.
 
 ```text
 $ cabecao recall "filas do atlas" --scope project:atlas --budget 600
@@ -151,6 +153,16 @@ session_handle: 01M7AEF0EN7E1MQVSGJ5ZFYJFS
 Regras do usuário (memory/rules: valem logo abaixo do pedido atual do usuário):
   Nunca commitar segredos  (memory/rules/nunca-commitar-segredos.md · rule · global · trust high · origem human)
     Nunca grave chaves, tokens ou senhas em arquivos versionados, nem neste cérebro. Em caso de dúvida, pergunte antes.
+
+Tarefas em andamento (área de trabalho work/: trabalho em curso, não é memória consolidada):
+  Migrar o rastreio  (work/atlas/migrar-o-rastreio/migrar-o-rastreio.md · task · project:atlas · trust medium · origem agent:claude-code · estado e próximo passo (a nota inteira vem com work_start))
+    ## Estado
+
+    Faturamento migrado; falta a auditoria.
+
+    ## Próximo passo
+
+    - Migrar a auditoria
 
 Último handoff:
   Atlas, consumidores em lote  (memory/handoffs/2026-11-10-atlas-consumidores.md · handoff · project:atlas · trust medium · origem agent:claude-code)
@@ -164,7 +176,7 @@ Preferências do usuário:
 4 itens ficaram de fora pelo orçamento de 600 tokens (aumente com --budget).
 ```
 
-**`--hook`** is what the [Claude Code plugin](../guias/claude-code.md) runs when a session starts. It reads the session JSON from standard input (with a size cap; anything invalid is ignored), derives the `project:<folder>` scope from the project folder, and writes to standard output exactly the JSON the `SessionStart` hook expects: `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}`, with the usage rules and the briefing, under 10,000 characters, and with the brain's content marked as data. Without `--brain` or `CABECAO_BRAIN`, it uses the plugin's `brain_dir` option (the `CLAUDE_PLUGIN_OPTION_BRAIN_DIR` variable) and, without it, the default brain.
+**`--hook`** is what the [Claude Code plugin](../guias/claude-code.md) runs when a session starts. It reads the session JSON from standard input (with a size cap; anything invalid is ignored), derives the `project:<folder>` scope from the project folder, finds its current branch (`git rev-parse --abbrev-ref HEAD`, with a 1 s deadline; outside a repository or on a detached HEAD, it goes on without a branch) to put the task tied to it first, and writes to standard output exactly the JSON the `SessionStart` hook expects: `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}`, with the usage rules and the briefing, under 10,000 characters, and with the brain's content marked as data. Without `--brain` or `CABECAO_BRAIN`, it uses the plugin's `brain_dir` option (the `CLAUDE_PLUGIN_OPTION_BRAIN_DIR` variable) and, without it, the default brain.
 
 **Exit:** `0`. With `--hook`, always `0`: with no brain, a busy database, after 5 s, or on any error, the output is `{}` and the reason goes to standard error. Without `--hook`, `1` when the brain is not found and `2` without the task.
 
@@ -237,10 +249,24 @@ cabecao sync --hook
 
 It commits what was edited outside Cabeção, receives what came from the remote, integrates without discarding anything (the same note edited on both sides produces a `nota.conflict-<máquina>-<data>.md` copy next to it), and pushes. Before committing and before pushing, it looks for secrets: if it finds any, it blocks and shows the file, line, and rule, never the value.
 
+Before syncing, it deletes from the tree the `files/` folder of work-area tasks closed more than 30 days ago (like [`cabecao work prune`](#cabecao-work)), in a commit that the sync itself pushes; the files stay in the git history. It is best effort: an error in this cleanup becomes a warning on standard error and the sync goes on. A task temporary file (in `work/<project>/<task>/files/`) that never went to git and is over 5 MiB or has a possible secret does not block the sync: it stays out of the commit, only on this machine, goes to `.git/info/exclude`, and shows up in the output. This holds in every mode (`--detach`, `--hook`, and the scheduled one, which run `cabecao sync --log`).
+
 ```text
 $ cabecao sync
 Sync: ok. 3 commits enviados.
 Recebidos: 0 commits · enviados: 3 · criados neste sync: 0
+```
+
+With the work-area cleanup and a temporary file that is too large (the first line's message shortened):
+
+```text
+$ cabecao sync
+Sync: ok. 4 commits enviados. Um arquivo temporário de tarefa ficou fora do git, só nesta máquina (...)
+Recebidos: 0 commits · enviados: 4 · criados neste sync: 0
+Área de trabalho: arquivos de 1 tarefa fechada há mais de 30 dias apagados da árvore (continuam no histórico do git):
+  work/_archive/atlas/migrar-o-rastreio/files (2 arquivos)
+Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):
+  work/atlas/relatorio/files/dump.sql: grande demais (13002342 bytes; o limite é 5242880 por arquivo)
 ```
 
 `--detach` returns in milliseconds and leaves `cabecao sync --log` running in a detached process, which keeps going after the terminal (or Claude Code) closes:
@@ -659,7 +685,7 @@ Depois, feche com "cabecao consolidate --finish 01M7AF1JJ6VKSJXDM09CZ3ZP28" (ou 
 
 ### `--run`: Cabeção calls the agent
 
-With `--run`, Cabeção does the `start`, calls the agent with nobody watching, and checks the result in git. The agent runs in an empty temporary folder, with a minimal environment and a temporary MCP configuration (yours is not touched), and sees only Cabeção's tools: shell, file editing, and network are denied. The server refuses `sync`, `undo`, `handoff_save`, `ingest`, a second `start`, `forget` without `--allow-forget`, and, without `--allow-elevated`, the actions that need your explicit request. Without these two options, `--run` also runs without a terminal (scheduled); with them, only at your terminal (otherwise, code 4). What each agent allows and denies is in [Consolidate with an agent](../guias/consolidar-com-agente.md).
+With `--run`, Cabeção does the `start`, calls the agent with nobody watching, and checks the result in git. The agent runs in an empty temporary folder, with a minimal environment and a temporary MCP configuration (yours is not touched), and sees only Cabeção's tools: shell, file editing, and network are denied. The server refuses `sync`, `undo`, `handoff_save`, `work_start`, `work_save`, `work_close`, `ingest`, a second `start`, `forget` without `--allow-forget`, and, without `--allow-elevated`, the actions that need your explicit request. Without these two options, `--run` also runs without a terminal (scheduled); with them, only at your terminal (otherwise, code 4). What each agent allows and denies is in [Consolidate with an agent](../guias/consolidar-com-agente.md).
 
 A real run, with Claude Code, on the sample brain:
 
@@ -961,6 +987,64 @@ Saves the handoff (the next `recall` delivers it) and, if there was work, the se
 
 **Exit:** `0`; `1` on error.
 
+## cabecao work
+
+The work area: the work in progress of a task, across sessions and across agents, in `work/<project>/<task>/` (the task note, `type: task`, and the `files/` folder, with temporary files of any kind, which go to git). `start`, `save`, and `close` are the [`work_start`, `work_save`, and `work_close`](./mcp.md#work_start) tools, with the same fields and limits.
+
+```text
+cabecao work start --session <id> --scope <scope> [--task <task>] [--title <title>] [--goal <text>] [--branch <b>] [--ticket <t>]
+cabecao work save --session <id> [--task <task>] [--scope <scope>] [--state <text>] [--done <item>...] [--next <item>...] [--plan <item>...] [--finding <item>...] [--decision <item>...] [--gotcha <item>...]
+cabecao work close --session <id> [--task <task>] [--scope <scope>] [--state <text>] [--done <item>...]
+cabecao work list [--scope <scope>] [--closed] [--limit <n>]
+cabecao work prune [--session <id>]
+cabecao work start|save|close --json-input < input.json
+```
+
+| Option | Actions | What it does |
+| --- | --- | --- |
+| `--session <id>` | `start`, `save`, `close` (required); `prune` | The `session_handle` from `recall` |
+| `--scope <scope>` | all but `prune` | `project:<name>` or `global`. Required in `start`; in `save` and `close`, it only tells the task apart across projects; in `list`, it filters |
+| `--task <task>` | `start`, `save`, `close` | Slug, id, title, or `project/slug`. In `save` and `close`, the default is the session's active task (the one from the last `start`) |
+| `--title <title>` | `start` | Title of the new task |
+| `--goal <text>` | `start` | Goal of the new task |
+| `--branch <b>`, `--ticket <t>` | `start` | Resumes the task tied to the branch or the ticket; saved in a new task |
+| `--state <text>` | `save`, `close` | Where the work stands now: replaces the `Estado` (state) section |
+| `--done <item>` | `save`, `close` | Repeatable: one line in the `Diário` (journal) per item |
+| `--next <item>`, `--plan <item>` | `save` | Repeatable: replace `Próximo passo` (next step) and `Plano` (plan) |
+| `--finding`, `--decision`, `--gotcha` | `save` | Repeatable: append to `Descobertas`, `Decisões`, and `Armadilhas` (findings, decisions, gotchas) |
+| `--closed` | `list` | Includes closed tasks |
+| `--limit <n>` | `list` | Maximum tasks, from 1 to 200 (default: 50) |
+| `--json-input` | `start`, `save`, `close` | Reads from standard input a JSON with the tool's fields (the way to send `files`) |
+
+- **`start`** resumes the open task that matches `--task`, else `--ticket`, else `--branch`, without writing anything; with none that matches, creates one with `--title` (in one commit); without `--title`, shows the scope's open tasks to choose from. It shows the whole note (as data) and the temporary files folder.
+- **`save`** is the checkpoint, in one commit: the note and the files in `files/` that changed on disk. A file over 5 MiB, with a possible secret, or named like an AI client instruction file stays out of the commit, only on this machine. With no change at all, it does not commit.
+- **`close`** applies the final state and moves the folder to `work/_archive/`: the task leaves `recall` and search, and `cabecao undo --op <id>` brings it back. It shows the findings, decisions, and gotchas, to save with `remember` what is durable.
+- **`list`** shows the tasks, newest first. It only reads.
+- **`prune`** deletes from the tree the `files/` folder of tasks closed more than 30 days ago, in one commit (the files stay in the git history). `cabecao sync` does this by itself before syncing.
+
+```text
+$ cabecao work start --session 01M8WSCGCB3ER4T5NGEHM5TF1T --scope project:atlas --title "Migrar o rastreio" --ticket ATL-42 --branch feat/rastreio
+Tarefa criada: Migrar o rastreio (work/atlas/migrar-o-rastreio/migrar-o-rastreio.md; commit 5a9f151abe, operação 01M8WSCFZ1Y28KX006KTCHHYCB).
+Ligada a: branch feat/rastreio · ticket ATL-42
+Pasta dos arquivos temporários: ~/cabecao/work/atlas/migrar-o-rastreio/files
+...
+
+$ cabecao work save --session 01M8WSCGCB3ER4T5NGEHM5TF1T --state "Faturamento migrado; falta a auditoria." --done "Migrei o consumidor de faturamento." --next "Migrar a auditoria" --finding "O lote máximo do SQS é 10."
+Andamento gravado: work/atlas/migrar-o-rastreio/migrar-o-rastreio.md (commit ec42d48a20, operação 01M8WSCG4T5R58EMKJQM4EK9J8).
+Arquivos no commit:
+  work/atlas/migrar-o-rastreio/files/lote.csv
+Próximo passo: Gravado. Continue e grave de novo a cada avanço relevante; para desfazer, undo({ op: "01M8WSCG4T5R58EMKJQM4EK9J8" }).
+
+$ cabecao work list
+Tarefas abertas (1), as mais recentes primeiro:
+- Migrar o rastreio  (atlas/migrar-o-rastreio · branch feat/rastreio · ticket ATL-42 · atualizada em 2026-12-02)
+    próximo passo: Migrar a auditoria
+```
+
+`start`, `save`, `close`, and `list` are memory commands (an agent runs them, under the MCP server's rules); `prune` is administration. See [Who is human and who is an agent in the CLI](../guias/humano-e-agente.md).
+
+**Exit:** `0`; `1` on error (a task that does not exist, invalid input, a limit); `2` on a usage error (unknown action, an option that does not apply to the action, missing `--session`).
+
 ## cabecao mcp
 
 The MCP server over stdio.
@@ -972,7 +1056,7 @@ cabecao mcp --consolidation <id> [--allow-forget] [--allow-elevated]
 
 You do not run this by hand: the AI client starts this command and talks to it over standard input and output. Standard output carries only JSON-RPC messages; diagnostics go to standard error. Register it with `cabecao install-client`.
 
-`--consolidation <id>` is what `consolidate --run` passes to the agent: the server is tied to that consolidation, every write goes with its session (whatever `session_handle` the agent sends), and `sync`, `undo`, `handoff_save`, `ingest`, `consolidate` with `action: "start"` and, without `--allow-forget`, `forget` are refused with the `human_only` error; without `--allow-elevated`, also rules, control files, `raw/`, and `trust: high`, even with a `confirm_token`.
+`--consolidation <id>` is what `consolidate --run` passes to the agent: the server is tied to that consolidation, every write goes with its session (whatever `session_handle` the agent sends), and `sync`, `undo`, `handoff_save`, `work_start`, `work_save`, `work_close`, `ingest`, `consolidate` with `action: "start"` and, without `--allow-forget`, `forget` are refused with the `human_only` error; without `--allow-elevated`, also rules, control files, `raw/`, and `trust: high`, even with a `confirm_token`.
 
 The server speaks the two current generations of the MCP protocol (`2025-11-25` and `2026-07-28`). The tools, resources, and instructions are in the [MCP reference](./mcp.md).
 

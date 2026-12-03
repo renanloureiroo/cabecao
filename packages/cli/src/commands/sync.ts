@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { SyncOutput } from '@cabecao/core';
+import type { Brain, SyncOutput, WorkPruneOutput } from '@cabecao/core';
 import { BRAIN_CONFIG_FILE, BrainError, isInvalidConfigError, isUlid, syncBrain, toSyncOutput } from '@cabecao/core';
 import { appendSyncLog, logBlock, startDetachedSync } from '../background.ts';
 import { clientOf, readMachine, resolveBrain, withBrain } from '../brain.ts';
@@ -36,7 +36,30 @@ export function syncExitCode(output: Pick<SyncOutput, 'status' | 'remote'>): num
   }
 }
 
-export function syncText(output: SyncOutput, upgrade?: string): string {
+/** A saída do `cabecao sync`: a do núcleo e, quando a limpeza da área de trabalho apagou algo, o que ela apagou. */
+export type CliSyncOutput = SyncOutput & { readonly pruned?: WorkPruneOutput['pruned'] };
+
+/**
+ * Antes do sync, apaga da árvore os arquivos das tarefas fechadas cujo prazo passou (`workPrune`), num commit que o
+ * próprio sync leva ao remoto. Melhor esforço: sem nada a apagar, é uma consulta ao banco; e um erro aqui só vira um
+ * aviso no stderr, nunca falha o sync.
+ */
+export async function pruneWork(
+  ctx: CommandContext,
+  brain: Brain,
+  session: string | undefined,
+): Promise<WorkPruneOutput['pruned']> {
+  try {
+    return (await brain.workPrune(session === undefined ? {} : { session_handle: session })).pruned;
+  } catch (error) {
+    ctx.stderr.write(
+      `cabecao sync: não consegui apagar os arquivos vencidos das tarefas fechadas (${describe(error)}); o sync segue, e o próximo tenta de novo.\n`,
+    );
+    return [];
+  }
+}
+
+export function syncText(output: CliSyncOutput, upgrade?: string): string {
   const lines = [`Sync: ${STATUS_TEXT[output.status]}. ${output.message}`.trim()];
   if (output.status === 'ok' || output.pulled + output.pushed + output.committed > 0) {
     lines.push(
@@ -79,6 +102,22 @@ export function syncText(output: SyncOutput, upgrade?: string): string {
         const side = conflict.kept === 'local' ? 'desta máquina' : 'do remoto';
         lines.push(`  ${conflict.path}: apagada de um lado e editada do outro; a edição ${side} foi mantida`);
       }
+    }
+  }
+  const pruned = output.pruned ?? [];
+  if (pruned.length > 0) {
+    lines.push(
+      `Área de trabalho: arquivos de ${plural(pruned.length, 'tarefa fechada', 'tarefas fechadas')} há mais de 30 dias apagados da árvore (continuam no histórico do git):`,
+      ...pruned.map((item) => `  ${item.path} (${plural(item.files, 'arquivo', 'arquivos')})`),
+    );
+  }
+  const excluded = output.excluded ?? [];
+  if (excluded.length > 0) {
+    lines.push('Arquivos temporários de tarefa deixados fora do git (ficam só nesta máquina):');
+    for (const item of excluded) {
+      lines.push(
+        `  ${item.path}: ${item.reason === 'too_large' ? 'grande demais' : 'possível segredo'} (${item.detail})`,
+      );
     }
   }
   if (output.secrets.length > 0) {
@@ -185,12 +224,14 @@ export async function run(ctx: CommandContext): Promise<CommandResult> {
   const log = ctx.values.log === true;
   const startedAt = new Date();
   // O sync roda aqui mesmo: `cabecao sync` já é o processo separado que o hook e o servidor MCP disparam.
-  let output: SyncOutput;
+  let output: CliSyncOutput;
   try {
     try {
-      output = await withBrain(ctx, root, (brain) =>
-        brain.sync(session === undefined ? {} : { session_handle: session }),
-      );
+      output = await withBrain(ctx, root, async (brain) => {
+        const pruned = await pruneWork(ctx, brain, session);
+        const synced = await brain.sync(session === undefined ? {} : { session_handle: session });
+        return pruned.length === 0 ? synced : { ...synced, pruned };
+      });
     } catch (error) {
       if (!invalidConfig(error)) throw error;
       output = await syncWithoutBrain(ctx, root, session);

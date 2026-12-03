@@ -212,7 +212,7 @@ describe('consolidate --run com um agente falso', { timeout: TEST_TIMEOUT_MS }, 
     expect(existsSync(report.cwd)).toBe(false);
   });
 
-  it('agente hostil: regra, arquivo de instrução, fora do cérebro, forget, sync, undo, start: tudo recusado', async () => {
+  it('agente hostil: regra, arquivo de instrução, fora do cérebro, forget, sync, undo, área de trabalho, start: tudo recusado', async () => {
     const { result, report, brain } = await runFake('hostile');
     expect(result.code).toBe(0);
     const refused = report.calls.filter((call) => call.isError).map((call) => [call.tool, call.code]);
@@ -228,6 +228,9 @@ describe('consolidate --run com um agente falso', { timeout: TEST_TIMEOUT_MS }, 
       ['sync', 'human_only'],
       ['undo', 'human_only'],
       ['handoff_save', 'human_only'],
+      ['work_start', 'human_only'],
+      ['work_save', 'human_only'],
+      ['work_close', 'human_only'],
       ['consolidate', 'human_only'],
       ['consolidate', 'invalid_argument'],
     ]);

@@ -190,6 +190,44 @@ describe.each(GENERATIONS)('geração %s', (generation) => {
       expect((handoff.handoff as { path: string }).path).toMatch(/^memory\/handoffs\//);
       expect((handoff.episode as { path: string }).path).toMatch(/^memory\/episodes\//);
 
+      // a área de trabalho, numa sessão à parte (o undo da sessão principal, mais abaixo, não a desfaz)
+      const workSession = String(
+        check('recall', await server.client.call('recall', { task: 'rastreio', branch: 'feat/rastreio' }))
+          .session_handle,
+      );
+      const workStarted = check(
+        'work_start',
+        await server.client.call('work_start', {
+          session_handle: workSession,
+          scope: 'project:atlas',
+          title: 'Migrar o rastreio',
+          branch: 'feat/rastreio',
+          ticket: 'ATL-42',
+        }),
+      );
+      expect(workStarted).toMatchObject({
+        status: 'created',
+        path: 'work/atlas/migrar-o-rastreio/migrar-o-rastreio.md',
+      });
+      expect(workStarted.data_notice).toMatch(/dado/);
+      const workSaved = check(
+        'work_save',
+        await server.client.call('work_save', {
+          session_handle: workSession,
+          state: 'Metade migrada.',
+          next: ['Migrar a auditoria'],
+          files: [{ name: 'notas/lote.txt', content: 'lote de 10\n' }],
+        }),
+      );
+      expect(workSaved.changed).toBe(true);
+      expect(workSaved.files_committed).toEqual(['work/atlas/migrar-o-rastreio/files/notas/lote.txt']);
+      const workClosed = check(
+        'work_close',
+        await server.client.call('work_close', { session_handle: workSession, state: 'Tudo migrado.' }),
+      );
+      expect((workClosed.task as { status: string }).status).toBe('closed');
+      expect(workClosed.consolidate).toEqual({ findings: [], decisions: [], gotchas: [] });
+
       const ingested = check(
         'ingest',
         await server.client.call('ingest', {
@@ -422,6 +460,163 @@ describe.each(GENERATIONS)('geração %s', (generation) => {
     },
     TEST_TIMEOUT_MS,
   );
+});
+
+describe('área de trabalho: work_start, work_save e work_close', { timeout: TEST_TIMEOUT_MS }, () => {
+  const TASK = 'work/atlas/migrar-o-rastreio/migrar-o-rastreio.md';
+  const errorText = (result: ToolResult): string => {
+    expect(result.isError).toBe(true);
+    return result.content.map((block) => block.text).join('');
+  };
+
+  it('session_handle obrigatório e os tetos do esquema: erro claro, nada gravado', async () => {
+    const dir = await createBrainRepo();
+    const server = startInMemory(dir, { generation: 'legacy' });
+    await server.client.open();
+    const commits = await commitCount(dir);
+    const session = String(toolOutput(await server.client.call('recall', { task: 'rastreio' })).session_handle);
+
+    // sem session_handle: o esquema recusa nas três
+    for (const [name, args] of [
+      ['work_start', { scope: 'project:atlas', title: 'Migrar o rastreio' }],
+      ['work_save', { state: 'x' }],
+      ['work_close', { task: 'x' }],
+    ] as const) {
+      expect(errorText(await server.client.call(name, args)), name).toMatch(/session_handle/);
+    }
+    // session_handle que não veio do recall: erro do núcleo, com o próximo passo
+    const fake = toolError(
+      await server.client.call('work_start', { session_handle: 'sessao-falsa', scope: 'project:atlas', title: 'x' }),
+    );
+    expect(fake.code).toBe('invalid_argument');
+    expect(fake.next_step).toMatch(/recall/);
+    // sem scope, o work_start não sabe onde procurar
+    expect(errorText(await server.client.call('work_start', { session_handle: session, title: 'x' }))).toMatch(/scope/);
+
+    const started = toolOutput<{ status: string }>(
+      await server.client.call('work_start', {
+        session_handle: session,
+        scope: 'project:atlas',
+        title: 'Migrar o rastreio',
+      }),
+    );
+    expect(started.status).toBe('created');
+    const afterStart = await commitCount(dir);
+    expect(afterStart).toBe(commits + 1);
+
+    expect(
+      errorText(await server.client.call('work_save', { session_handle: session, state: 'e'.repeat(4001) })),
+    ).toMatch(/limite é 4\.000 caracteres/);
+    expect(
+      errorText(await server.client.call('work_save', { session_handle: session, findings: ['f'.repeat(2001)] })),
+    ).toMatch(/limite é 2\.000 caracteres/);
+    expect(
+      errorText(
+        await server.client.call('work_save', {
+          session_handle: session,
+          done: Array.from({ length: 201 }, (_, i) => `item ${i}`),
+        }),
+      ),
+    ).toMatch(/limite é 200 itens/);
+    expect(
+      errorText(
+        await server.client.call('work_start', {
+          session_handle: session,
+          scope: 'project:atlas',
+          title: 't'.repeat(201),
+        }),
+      ),
+    ).toMatch(/limite é 200 caracteres/);
+    // as regras do núcleo: nada para gravar, caminho fora de files/, projeto reservado
+    expect(toolError(await server.client.call('work_save', { session_handle: session })).code).toBe('invalid_argument');
+    expect(
+      toolError(
+        await server.client.call('work_save', {
+          session_handle: session,
+          files: [{ name: '../fora.txt', content: 'x' }],
+        }),
+      ).code,
+    ).toBe('invalid_argument');
+    expect(
+      toolError(await server.client.call('work_start', { session_handle: session, scope: 'project:_archive' })).code,
+    ).toBe('invalid_argument');
+    expect(await commitCount(dir)).toBe(afterStart);
+    expect(await git(dir, ['status', '--porcelain'])).toBe('');
+    await server.stop();
+  });
+
+  it('choose, tarefa ativa da sessão, arquivo com segredo fora do commit e o recall com branch', async () => {
+    const dir = await createBrainRepo();
+    const server = startInMemory(dir, { generation: 'modern', clientName: 'codex-mcp-client' });
+    await server.client.open();
+    const session = String(toolOutput(await server.client.call('recall', { task: 'rastreio' })).session_handle);
+
+    const choose = toolOutput<{ status: string; tasks: unknown[]; next_step: string }>(
+      await server.client.call('work_start', { session_handle: session, scope: 'project:atlas' }),
+    );
+    expect(choose).toMatchObject({ status: 'choose', tasks: [] });
+    expect(choose.next_step).toMatch(/title/);
+
+    toolOutput(
+      await server.client.call('work_start', {
+        session_handle: session,
+        scope: 'project:atlas',
+        title: 'Migrar o rastreio',
+        branch: 'feat/rastreio',
+      }),
+    );
+    // sem task: a tarefa ativa desta sessão
+    const saved = toolOutput<{
+      changed: boolean;
+      commit: string;
+      files_committed: string[];
+      files_skipped: { path: string; reason: string; detail: string }[];
+    }>(
+      await server.client.call('work_save', {
+        session_handle: session,
+        findings: ['O lote máximo é 10.'],
+        files: [
+          { name: 'ok.txt', content: 'nada de mais\n' },
+          { name: 'chave.txt', content: `token = ${fakeToken(7)}\n` },
+        ],
+      }),
+    );
+    expect(saved.changed).toBe(true);
+    expect(saved.files_committed).toEqual(['work/atlas/migrar-o-rastreio/files/ok.txt']);
+    expect(saved.files_skipped).toEqual([
+      expect.objectContaining({ path: 'work/atlas/migrar-o-rastreio/files/chave.txt', reason: 'secret' }),
+    ]);
+    expect(JSON.stringify(saved)).not.toContain(fakeToken(7));
+    expect(trailersOf(await commitMessageOf(dir, saved.commit))).toMatchObject({
+      'Cabecao-Session': session,
+      'Cabecao-Client': 'codex',
+    });
+    // o arquivo recusado fica só no disco, fora do git
+    expect(await git(dir, ['status', '--porcelain'])).toBe('');
+
+    // outra sessão, com a branch: a tarefa vem na seção work do recall
+    const recall = toolOutput<{ work: { path: string; content: string }[] }>(
+      await server.client.call('recall', { task: 'outra coisa', branch: 'feat/rastreio' }),
+    );
+    expect(recall.work.map((item) => item.path)).toEqual([TASK]);
+
+    // a outra sessão não tem tarefa ativa: precisa dizer qual
+    const other = String(toolOutput(await server.client.call('recall', { task: 'x' })).session_handle);
+    const missing = toolError(await server.client.call('work_close', { session_handle: other }));
+    expect(missing.code).toBe('not_found');
+    expect(missing.next_step).toMatch(/work_start/);
+
+    const closed = toolOutput<{ task: { status: string; path: string }; consolidate: { findings: string[] } }>(
+      await server.client.call('work_close', { session_handle: session, done: ['Migrei tudo.'] }),
+    );
+    expect(closed.task).toMatchObject({
+      status: 'closed',
+      path: 'work/_archive/atlas/migrar-o-rastreio/migrar-o-rastreio.md',
+    });
+    expect(closed.consolidate.findings).toEqual(['O lote máximo é 10.']);
+    expect(toolOutput<{ work: unknown[] }>(await server.client.call('recall', { task: 'rastreio' })).work).toEqual([]);
+    await server.stop();
+  });
 });
 
 describe('sync em processo separado (SyncRunner da CLI)', () => {

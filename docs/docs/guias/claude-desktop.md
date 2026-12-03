@@ -20,7 +20,7 @@ npx cabecao init git@github.com:voce/meu-cerebro.git
 2. Abra o arquivo com dois cliques, ou arraste-o para a janela do Claude Desktop, ou use **Settings → Extensions → Advanced settings → Install Extension**.
 3. Na tela de configuração, escolha a **pasta do cérebro** (o padrão é `~/cabecao`).
 
-O Claude Desktop passa a ter as 17 tools do Cabeção (`recall`, `search`, `remember`, `sync`...). As regras de uso chegam pelas instruções do servidor; não há hooks como no [plugin do Claude Code](./claude-code.md), então o sync acontece quando o agente chama a tool `sync`, quando você roda `cabecao sync` ou pelo [sync automático](./sync-automatico.md).
+O Claude Desktop passa a ter as 20 tools do Cabeção (`recall`, `search`, `remember`, `sync`...). As regras de uso chegam pelas instruções do servidor; não há hooks como no [plugin do Claude Code](./claude-code.md), então o sync acontece quando o agente chama a tool `sync`, quando você roda `cabecao sync` ou pelo [sync automático](./sync-automatico.md).
 
 :::warning[Não testado no aplicativo]
 O pacote é gerado a cada versão e conferido pelos testes do projeto (manifesto conforme a especificação MCPB 0.3, conteúdo conferido e o servidor sobe a partir do pacote extraído, como o aplicativo faria); o manifesto também já passou pela ferramenta oficial `mcpb validate`. A **instalação no Claude Desktop de verdade ainda não foi testada**. Se algo der errado, use o caminho abaixo e conte numa [issue](https://github.com/renanloureiroo/cabecao/issues).

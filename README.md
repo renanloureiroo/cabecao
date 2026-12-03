@@ -109,7 +109,7 @@ No Claude Code, o plugin traz tudo junto (servidor embutido, briefing no início
 - `sync` sem perder nada: cópia de conflito em vez de sobrescrever; sync automático com `schedule`
 - Busca por palavra-chave e, opcional, por significado com um modelo local; validade no tempo (`--as-of`)
 - Grafo: wikilinks, relações tipadas, fatos e menções sem link
-- Servidor MCP com 17 tools, plugin do Claude Code, pacote `.mcpb` do Claude Desktop e skills para os agentes com shell
+- Servidor MCP com 20 tools, plugin do Claude Code, pacote `.mcpb` do Claude Desktop e skills para os agentes com shell
 - Memória com ciclo de vida: handoff, duplicatas resolvidas, `lint`, `consolidate` (também com um agente sozinho), `forget`
 - `undo` por operação ou sessão; scanner de segredos; regras só com o seu pedido explícito
 - Obsidian com um comando (`obsidian setup`); `upgrade` e `uninstall`
