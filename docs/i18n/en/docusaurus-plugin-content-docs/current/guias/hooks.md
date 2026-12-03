@@ -29,7 +29,7 @@ At the end of each answer, the stop hook checks whether there was work since the
 - **the project files changed**: the repository fingerprint (`HEAD`, `git status --porcelain`, and the size and time of each listed file; the content is never read) differs from the baseline's. In the clients that count actions (Claude Code and Codex), this only counts if the agent took at least one action since the baseline (or since the last prompt): a log or a build that changes on its own does not ask for a save every turn; or
 - **there were 20 tool actions**, in the clients that count actions.
 
-A save newer than the baseline moves the baseline forward and nothing is asked: a `work_save`, `work_close`, or `handoff_save` with the session's `session_handle`, or a `work_save` or `work_close` on a task of the same project with another `session_handle`. With unsaved work, the hook blocks the stop **once**, and the agent receives:
+A save newer than the baseline moves the baseline forward and nothing is asked: a `work_save`, `work_close`, or `handoff_save` with the session's `session_handle`, or a `work_save` or `work_close` on a task of the same project with another `session_handle`. With unsaved work, the hook makes the agent continue **once**, and it receives:
 
 ```text
 Cabeção, ponto de controle: houve trabalho nesta sessão desde a última gravação no cérebro (os arquivos do projeto mudaram). Antes de encerrar, grave o que precisa sobreviver a esta sessão:

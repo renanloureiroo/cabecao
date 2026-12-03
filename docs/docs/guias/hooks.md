@@ -29,7 +29,7 @@ Ao fim de cada resposta, o hook de parada confere se houve trabalho desde a últ
 - **os arquivos do projeto mudaram**: a impressão digital do repositório (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado; o conteúdo nunca é lido) é outra que a da linha de base. Nos clientes que contam ações (Claude Code e Codex), isso só conta se o agente fez pelo menos uma ação desde a linha de base (ou desde a última cobrança): um log ou um build que muda sozinho não cobra uma gravação a cada turno; ou
 - **houve 20 ações** de ferramenta, nos clientes que contam ações.
 
-Uma gravação mais nova que a linha de base faz a linha de base andar e nada é cobrado: um `work_save`, `work_close` ou `handoff_save` com o `session_handle` da sessão, ou um `work_save` ou `work_close` numa tarefa do mesmo projeto com outro `session_handle`. Havendo trabalho não gravado, o hook impede a parada **uma vez**, e o agente recebe:
+Uma gravação mais nova que a linha de base faz a linha de base andar e nada é cobrado: um `work_save`, `work_close` ou `handoff_save` com o `session_handle` da sessão, ou um `work_save` ou `work_close` numa tarefa do mesmo projeto com outro `session_handle`. Havendo trabalho não gravado, o hook faz o agente continuar **uma vez**, e ele recebe:
 
 ```text
 Cabeção, ponto de controle: houve trabalho nesta sessão desde a última gravação no cérebro (os arquivos do projeto mudaram). Antes de encerrar, grave o que precisa sobreviver a esta sessão:

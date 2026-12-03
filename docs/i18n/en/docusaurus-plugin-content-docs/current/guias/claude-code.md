@@ -126,7 +126,7 @@ Nothing gets in for a request under 12 characters, for a command (`/...`), or wh
 
 When the agent finishes an answer, the plugin runs `cabecao hook stop`. It checks whether there was work since the last save to the brain: the project repository changed (`HEAD`, `git status --porcelain`, and the size and time of each listed file; file contents are not read) or there were 20 tool actions (the plugin counts each action with `cabecao hook tool`, in the background). The change in the repository only counts if the agent took at least one action since the last save or prompt: a log or a build that changes on its own does not prompt. A `work_save`, `work_close`, or `handoff_save` from this session resets the count.
 
-When there is unsaved work, the hook blocks the stop **once** and the agent receives (in Portuguese, like the rest of the CLI output):
+When there is unsaved work, the hook makes the agent continue **once**, and it receives (in Portuguese, like the rest of the CLI output):
 
 ```text
 Cabeção, ponto de controle: houve trabalho nesta sessão desde a última gravação no cérebro (os arquivos do projeto mudaram). Antes de encerrar, grave o que precisa sobreviver a esta sessão:
@@ -169,7 +169,7 @@ If another sync is already running, the new one ends as "another sync in progres
 
 - **It does not read the conversation.** The prompt hook uses the request text only to search the brain and does not save it; no hook reads the conversation transcript or the tools' inputs and outputs. Only what the agent saves through the tools (`remember`, `work_save`, `handoff_save`...) goes into the brain, just like without the plugin.
 - **It does not save for you.** The hooks prompt; the agent is the one that saves. What the hooks write is only the session state, in `.cabecao/sessions/`, outside git.
-- **It does not lock up the session.** Every hook exits with 0: with no brain, a busy database, the deadline passed, or any error, the output is empty and the reason goes to standard error. The checkpoint blocks the stop at most once per state.
+- **It does not lock up the session.** Every hook exits with 0: with no brain, a busy database, the deadline passed, or any error, the output is empty and the reason goes to standard error. The checkpoint makes the agent continue at most once per state.
 - **It does not use the network** to start: the server and the hooks run the copy of Cabeção that ships with the plugin. The only network traffic is the sync itself (`git fetch` and `git push`).
 
 ## Update and remove

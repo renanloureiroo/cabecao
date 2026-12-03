@@ -91,6 +91,13 @@ async function stop(sessionId: string, extra: Record<string, unknown> = {}, acti
   return json(result.stdout);
 }
 
+/** O texto da cobrança do ponto de controle na saída do hook de parada do Claude Code, ou `null` quando não cobrou. */
+function charge(output: unknown): string | null {
+  const text = (output as { hookSpecificOutput?: { additionalContext?: unknown } } | null)?.hookSpecificOutput
+    ?.additionalContext;
+  return typeof text === 'string' ? text : null;
+}
+
 async function actions(sessionId: string, n: number): Promise<void> {
   for (let i = 0; i < n; i++) {
     const result = await hook('tool', {
@@ -185,9 +192,9 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     // o Claude Code conta as ações: a mudança nos arquivos só conta com uma ação do agente desde a referência
     await actions('s1', 1);
     const blocked = await stop('s1');
-    expect(Object.keys(blocked)).toEqual(['decision', 'reason']);
-    expect(blocked.decision).toBe('block');
-    const reason = String(blocked.reason);
+    // contexto adicional, e não `decision: "block"`: a conversa continua do mesmo jeito, sem o aviso de erro do cliente
+    expect(blocked).toEqual({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: expect.any(String) } });
+    const reason = String(charge(blocked));
     expect(reason).toContain('Cabeção, ponto de controle');
     expect(reason).toContain('os arquivos do projeto mudaram');
     expect(reason).toContain(`session_handle "${handle}"`);
@@ -203,7 +210,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     // mudou de novo (um commit): cobra outra vez
     repo.head = 'b'.repeat(40);
     await actions('s1', 1);
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
   });
 
   it('um arquivo que já estava modificado e é editado de novo conta como trabalho novo', async () => {
@@ -211,13 +218,13 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     await writeFile(join(project, 'a.ts'), 'um\n');
     repo.status = ' M a.ts\0';
     await actions('s1', 1);
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
     await workSave(handle);
     expect(await stop('s1')).toEqual({});
     // o status continua igual (" M a.ts"), mas o arquivo mudou
     await writeFile(join(project, 'a.ts'), 'um\ndois\n');
     await actions('s1', 1);
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
   });
 
   it('nunca cobra com stop_hook_active, e CABECAO_HOOK_CHECKPOINT=off desliga', async () => {
@@ -227,14 +234,14 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     expect(await stop('s1', {}, true)).toEqual({});
     expect(await stop('s1', { env: { ...m.env, CABECAO_HOOK_CHECKPOINT: 'off' } })).toEqual({});
     // continua devendo: sem o desligamento, cobra
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
   });
 
   it('a linha de base anda depois de um work_save; a tarefa ativa aparece na cobrança seguinte', async () => {
     const handle = await start('s1');
     repo.status = ' M a.ts\n';
     await actions('s1', 1);
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
     await workSave(handle);
     // gravou depois da linha de base: para normalmente, e o estado de agora vira a linha de base
     expect(await stop('s1')).toEqual({});
@@ -244,7 +251,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     // trabalho novo depois da gravação: cobra, agora com a tarefa
     repo.status = ' M a.ts\n M b.ts\n';
     await actions('s1', 1);
-    const reason = String((await stop('s1')).reason);
+    const reason = String(charge(await stop('s1')));
     expect(reason).toContain('`work_save` na tarefa "atlas/migrar-o-rastreio"');
     expect(reason).not.toContain('`work_start`');
   });
@@ -258,7 +265,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     }
     // uma ação do agente: a mudança passa a contar
     await actions('s1', 1);
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
     // depois da cobrança, só o log mudando de novo não cobra outra vez
     repo.status = '?? build.log\n M saida-9.txt\n';
     expect(await stop('s1')).toEqual({});
@@ -269,7 +276,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     await actions('s1', CHECKPOINT_ACTIONS - 1);
     expect(await stop('s1')).toEqual({});
     await actions('s1', 1);
-    const reason = String((await stop('s1')).reason);
+    const reason = String(charge(await stop('s1')));
     expect(reason).toContain(`${CHECKPOINT_ACTIONS} ações de ferramenta`);
     expect(reason).not.toContain('arquivos do projeto mudaram');
     // as ações seguintes contam a partir da cobrança
@@ -287,7 +294,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     repo.status = ' M x\n';
     expect(await stop('sem-git')).toEqual({});
     await actions('sem-git', CHECKPOINT_ACTIONS);
-    expect((await stop('sem-git')).decision).toBe('block');
+    expect(charge(await stop('sem-git'))).not.toBeNull();
   });
 
   it('o git lento no início não vira cobrança: a impressão digital é adotada na primeira parada', async () => {
@@ -299,7 +306,7 @@ describe('hook stop: o ponto de controle', { timeout: TEST_TIMEOUT_MS }, () => {
     expect((await readSession(brain, 's1'))?.baseline?.fingerprint).toMatch(/^[0-9a-f]{64}$/);
     repo.status = ' M a.ts\n M b.ts\n';
     await actions('s1', 1);
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
   });
 });
 
@@ -349,7 +356,7 @@ describe('hook stop: gravação feita com outro session_handle', { timeout: TEST
     const handoff = await m.cabecao(['handoff', '--session', other, '--done', 'algo', '--brain', brain]);
     expect(handoff.code, handoff.stderr).toBe(0);
     await actions('s1', 1);
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
   });
 });
 
@@ -544,7 +551,7 @@ describe('o estado da sessão no início de sessão (recall --hook)', { timeout:
       expect(context).toContain('Tarefa aberta desta sessão na área de trabalho: "atlas/migrar-o-rastreio"');
     }
     // a linha de base de antes da compactação continua: o trabalho não gravado ainda é cobrado
-    expect((await stop('s1')).decision).toBe('block');
+    expect(charge(await stop('s1'))).not.toBeNull();
     expect(await start('s1', 'clear')).not.toBe(handle);
     expect(await stop('s1')).toEqual({});
   });
@@ -697,8 +704,7 @@ describe('peças dos hooks', () => {
     expect(claudeCode.render('compact', { kind: 'none' })).toBe('');
     expect(claudeCode.render('stop', { kind: 'none' })).toBe('{}');
     expect(JSON.parse(claudeCode.render('stop', { kind: 'block', reason: 'r' }))).toEqual({
-      decision: 'block',
-      reason: 'r',
+      hookSpecificOutput: { hookEventName: 'Stop', additionalContext: 'r' },
     });
     expect(claudeCode.render('compact', { kind: 'instructions', text: 'preserve' })).toBe('preserve');
   });

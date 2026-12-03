@@ -7,7 +7,11 @@
 //
 // Saída (stdout com código 0; só é lida como JSON se for um único objeto JSON, sem nada em volta):
 // - SessionStart, UserPromptSubmit e SubagentStart: `{"hookSpecificOutput":{"hookEventName":...,"additionalContext":"..."}}`;
-// - Stop: `{"decision":"block","reason":"..."}` impede a parada (o `reason` vai para o modelo);
+// - Stop: `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"..."}}`: o texto vai para o modelo e a
+//   conversa continua (o cliente marca `stop_hook_active` na parada seguinte, como no bloqueio). NÃO usamos
+//   `{"decision":"block","reason":"..."}`: ele também continua a conversa, mas o Claude Code mostra ao usuário o aviso
+//   "stop hook problem" a cada cobrança, como se o hook tivesse falhado. Conferido em sessões reais do Claude Code
+//   2.1.329, em 03/12/2026 (modo `-p`). Numa versão do cliente que ignore o contexto do Stop, a cobrança só não acontece;
 // - PreCompact: texto puro, que vira instrução para o resumo da compactação;
 // - SessionEnd: nada (o hook só dispara o sync em segundo plano);
 // - nada a fazer: `{}` (ou vazio, no PreCompact e no SessionEnd).
@@ -33,7 +37,7 @@ function render(event: HookEvent, outcome: HookOutcome): string {
     case 'context':
       return additionalContextOutput(EVENT_NAMES[event], outcome.text);
     case 'block':
-      return JSON.stringify({ decision: 'block', reason: outcome.reason });
+      return event === 'stop' ? additionalContextOutput(EVENT_NAMES.stop, outcome.reason) : '{}';
     case 'instructions':
       return outcome.text;
   }

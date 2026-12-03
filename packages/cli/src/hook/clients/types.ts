@@ -30,7 +30,7 @@ export type HookOutcome =
   | { readonly kind: 'none' }
   /** Contexto para o modelo (início de sessão, pedido, subagente). */
   | { readonly kind: 'context'; readonly text: string }
-  /** Impede a parada; `reason` vai para o modelo e o turno continua (parada). */
+  /** O agente não para ainda: `reason` vai para o modelo e o turno continua (cada cliente tem a sua forma). */
   | { readonly kind: 'block'; readonly reason: string }
   /** Instruções para o resumo da compactação. */
   | { readonly kind: 'instructions'; readonly text: string };

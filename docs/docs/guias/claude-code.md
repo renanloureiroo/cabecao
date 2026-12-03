@@ -126,7 +126,7 @@ Nada entra para um pedido com menos de 12 caracteres, para um comando (`/...`) o
 
 Quando o agente termina uma resposta, o plugin roda `cabecao hook stop`. Ele confere se houve trabalho desde a última gravação no cérebro: o repositório do projeto mudou (`HEAD`, `git status --porcelain` e o tamanho e a hora de cada arquivo listado; o conteúdo dos arquivos não é lido) ou houve 20 ações de ferramenta (o plugin conta cada ação com `cabecao hook tool`, em segundo plano). A mudança no repositório só conta se o agente fez pelo menos uma ação desde a última gravação ou cobrança: um log ou um build que muda sozinho não cobra. Um `work_save`, `work_close` ou `handoff_save` desta sessão zera a conta.
 
-Havendo trabalho não gravado, o hook impede a parada **uma vez** e o agente recebe:
+Havendo trabalho não gravado, o hook faz o agente continuar **uma vez**, e ele recebe:
 
 ```text
 Cabeção, ponto de controle: houve trabalho nesta sessão desde a última gravação no cérebro (os arquivos do projeto mudaram). Antes de encerrar, grave o que precisa sobreviver a esta sessão:
@@ -169,7 +169,7 @@ Se outro sync já estiver rodando, o novo sai como "outro sync em andamento", se
 
 - **Não lê a conversa.** O hook de pedido usa o texto do pedido só para buscar no cérebro e não o grava; nenhum hook lê a transcrição da conversa nem as entradas e saídas das ferramentas. No cérebro entra só o que o agente grava pelas tools (`remember`, `work_save`, `handoff_save`...), como sem o plugin.
 - **Não grava por você.** Os hooks cobram; quem grava é o agente. O que os hooks escrevem é só o estado da sessão, em `.cabecao/sessions/`, fora do git.
-- **Não trava a sessão.** Todo hook sai com 0: sem cérebro, com o banco ocupado, no prazo estourado ou em qualquer erro, a saída é vazia e o motivo vai para a saída de erro. O ponto de controle bloqueia a parada no máximo uma vez por estado.
+- **Não trava a sessão.** Todo hook sai com 0: sem cérebro, com o banco ocupado, no prazo estourado ou em qualquer erro, a saída é vazia e o motivo vai para a saída de erro. O ponto de controle faz o agente continuar no máximo uma vez por estado.
 - **Não usa rede** para subir: o servidor e os hooks rodam a cópia do Cabeção que vem no plugin. A única rede é a do próprio sync (`git fetch` e `git push`).
 
 ## Atualizar e remover
